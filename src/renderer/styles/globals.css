@@ -1,0 +1,137 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #0b0d12;
+  --foreground: #eef2f8;
+  --card: #11141b;
+  --card-foreground: #eef2f8;
+  --card-hover: #151a23;
+  --popover: #11141b;
+  --popover-foreground: #eef2f8;
+  --primary: #5f7cf2;
+  --primary-hover: #718cff;
+  --primary-foreground: #ffffff;
+  --secondary: #171b24;
+  --secondary-foreground: #eef2f8;
+  --muted: #202634;
+  --muted-foreground: #8b95a7;
+  --accent: #202636;
+  --accent-foreground: #eef2f8;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --success: #22c55e;
+  --success-foreground: #ffffff;
+  --warning: #f59e0b;
+  --border: #242a38;
+  --border-hover: #343c4f;
+  --input: #0e1118;
+  --ring: #5f7cf2;
+  --radius: 0.5rem;
+  --window-top-offset: 0px;
+  --modal-overlay: rgba(0, 0, 0, 0.72);
+  --modal-surface: rgba(17, 20, 27, 0.98);
+  --modal-section: rgba(23, 27, 36, 0.72);
+  --modal-panel: rgba(14, 17, 24, 0.9);
+  --modal-primary-start: #5f7cf2;
+  --modal-primary-end: #5f7cf2;
+}
+
+:root[data-platform='darwin'] {
+  --window-top-offset: max(env(safe-area-inset-top), 2.75rem);
+}
+
+:root[data-theme='light'] {
+  --background: #f6f8fb;
+  --foreground: #172033;
+  --card: #ffffff;
+  --card-foreground: #172033;
+  --card-hover: #f3f6fb;
+  --popover: #ffffff;
+  --popover-foreground: #172033;
+  --primary: #4d67d8;
+  --primary-hover: #405bc9;
+  --primary-foreground: #ffffff;
+  --secondary: #e8eef7;
+  --secondary-foreground: #172033;
+  --muted: #eef3fa;
+  --muted-foreground: #5f7087;
+  --accent: #dde6f3;
+  --accent-foreground: #172033;
+  --destructive: #d94747;
+  --destructive-foreground: #ffffff;
+  --success: #1f9d58;
+  --success-foreground: #ffffff;
+  --warning: #d97706;
+  --border: #d6deea;
+  --border-hover: #c0cbdb;
+  --input: #ffffff;
+  --ring: #4d67d8;
+  --modal-overlay: rgba(148, 163, 184, 0.28);
+  --modal-surface: rgba(255, 255, 255, 0.97);
+  --modal-section: rgba(248, 250, 252, 0.96);
+  --modal-panel: rgba(241, 245, 249, 0.94);
+  --modal-primary-start: #4d67d8;
+  --modal-primary-end: #4d67d8;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  border-color: var(--border);
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  background: var(--background);
+  color: var(--foreground);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:root[data-theme='light'] body {
+  background: var(--background);
+}
+
+body::before {
+  content: none;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(95, 124, 242, 0.18);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(95, 124, 242, 0.32);
+}
+
+/* Drag region for frameless window (macOS) */
+.drag-region {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Visible focus ring for keyboard navigation. Uses a double-shadow so the
+ * inner ring shows the background "halo" and the outer ring shows the
+ * accent color, which keeps the indicator visible on any surface. */
+button:focus-visible,
+[role='switch']:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 4px color-mix(in oklch, var(--ring) 60%, transparent);
+}

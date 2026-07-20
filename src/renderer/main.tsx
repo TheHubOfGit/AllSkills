@@ -1,0 +1,18 @@
+import React from 'react'
+import ReactDOM from 'react-dom/client'
+import App from './App'
+import './styles/globals.css'
+
+const userAgent = navigator.userAgent
+
+document.documentElement.dataset.platform = /Mac|iPhone|iPad|iPod/i.test(userAgent)
+  ? 'darwin'
+  : /Win/i.test(userAgent)
+    ? 'win32'
+    : 'linux'
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+)
