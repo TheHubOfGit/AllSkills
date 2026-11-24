@@ -1,4 +1,4 @@
-# AllSkills
+# <picture><source media="(prefers-color-scheme: dark)" srcset="build/icon.png"><source media="(prefers-color-scheme: light)" srcset="build/icon-light.png"><img src="build/icon.png" width="44" height="44" align="absmiddle" alt="AllSkills icon" /></picture> AllSkills
 
 A local Electron application for sharing a central skill library across AI apps. Skill sources live in a hub (by default `~/.allskills`); app skill directories contain links to those sources.
 
