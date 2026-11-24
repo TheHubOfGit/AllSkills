@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Toaster, toast } from 'sonner'
 import { AlertTriangle, RotateCw } from 'lucide-react'
-import { useSkills } from './hooks/useSkills'
+import { useSkills, isDesktop } from './hooks/useSkills'
 import { useSettings } from './hooks/useSettings'
 import { Layout } from './components/Layout'
 import { StatsBar } from './components/StatsBar'
@@ -15,19 +15,32 @@ import { LinkModal } from './components/LinkModal'
 import { RenameModal } from './components/RenameModal'
 import { HubSetupModal } from './components/HubSetupModal'
 import { SettingsModal } from './components/SettingsModal'
+import { SkillDetailsModal } from './components/SkillDetailsModal'
+import { filterSkills, skillState, type SortOrder, type StatusFilter } from './lib/skill-filters'
+import type { BatchResult, SkillInfo } from './lib/types'
 import type { AppSettings, AppSettingsPatch } from './lib/types'
 
 export type ViewMode = 'grid' | 'kanban'
-export type StatusFilter = 'all' | 'broken' | 'unlinked' | 'unmanaged'
+export type { StatusFilter } from './lib/skill-filters'
+const EMPTY_SKILLS: SkillInfo[] = []
+
+function reportBatch(result: BatchResult, verb: string) {
+  if (result.failures.length) {
+    toast.warning(`${verb} ${result.count}. ${result.failures.length} could not be completed.`, { description: result.failures.map((failure) => `${failure.name}: ${failure.error}`).join('\n'), duration: 12000 })
+  } else toast.success(`${verb} ${result.count} skill${result.count === 1 ? '' : 's'}`)
+}
 
 export default function App() {
   const {
     data,
     appStatus,
     masterPath,
-    apps,
+    apps: backendApps,
     loading,
     refreshing,
+    mutating,
+    lastUpdated,
+    unlinkSkill,
     error,
     refresh,
     pauseSkillLink,
@@ -44,6 +57,7 @@ export default function App() {
   } = useSkills()
   const {
     settings,
+    error: settingsError,
     hubSetupStatus,
     saveSettings,
     browseHubDirectory,
@@ -53,6 +67,8 @@ export default function App() {
   } = useSettings()
   const [viewMode, setViewMode] = useState<ViewMode>('grid')
   const [searchQuery, setSearchQuery] = useState('')
+  const [sortOrder, setSortOrder] = useState<SortOrder>('name')
+  const [inspectedSkill, setInspectedSkill] = useState<string | null>(null)
   const [filterApp, setFilterApp] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [importModalOpen, setImportModalOpen] = useState(false)
@@ -84,7 +100,7 @@ export default function App() {
     }
 
     const intervalId = window.setInterval(() => {
-      refresh().catch(() => undefined)
+      if (document.visibilityState === 'visible') void refresh()
     }, 30000)
 
     return () => window.clearInterval(intervalId)
@@ -106,52 +122,64 @@ export default function App() {
     [settings.confirmDestructiveActions]
   )
 
-  const skills = data?.skills || []
+  const appDefinitions = useMemo(() => settings.appCatalog.length
+    ? settings.appCatalog
+    : backendApps.map((id) => ({ id, label: id, primary: '', paths: [], source: 'built-in' as const })), [settings.appCatalog, backendApps])
+  const hiddenAppIds = useMemo(() => new Set(settings.hiddenAppIds), [settings.hiddenAppIds])
+  const visibleAppDefinitions = useMemo(
+    () => appDefinitions.filter((app) => !hiddenAppIds.has(app.id)),
+    [appDefinitions, hiddenAppIds]
+  )
+  const apps = useMemo(
+    () => visibleAppDefinitions.map((app) => app.id),
+    [visibleAppDefinitions]
+  )
+  const visibleAppSet = useMemo(() => new Set(apps), [apps])
+  const appLabels = useMemo(
+    () => Object.fromEntries(appDefinitions.map((app) => [app.id, app.label])),
+    [appDefinitions]
+  )
+
+  useEffect(() => {
+    if (filterApp && !visibleAppSet.has(filterApp)) setFilterApp(null)
+  }, [filterApp, visibleAppSet])
+
+  const skills = data?.skills || EMPTY_SKILLS
+  const visibleOrphans = useMemo(
+    () => (data?.orphanDetails || []).filter((orphan) => visibleAppSet.has(orphan.app)),
+    [data?.orphanDetails, visibleAppSet]
+  )
+  const discoveredCounts = useMemo(() => visibleOrphans.reduce<Record<string, number>>((counts, skill) => {
+    counts[skill.app] = (counts[skill.app] || 0) + 1
+    return counts
+  }, {}), [visibleOrphans])
   const unlinkedCount = useMemo(
     () =>
       skills.filter(
         (skill) =>
-          Object.keys(skill.links).length === 0 && skill.inactive.length === 0
+          !Object.keys(skill.links).some((app) => visibleAppSet.has(app)) &&
+          !skill.inactive.some((app) => visibleAppSet.has(app))
       ).length,
-    [skills]
+    [skills, visibleAppSet]
   )
 
-  const filteredSkills = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase()
-
-    return skills.filter((skill) => {
-      if (query) {
-        const linkedApps = Object.keys(skill.links)
-        const haystack = [
-          skill.name,
-          skill.description,
-          skill.path,
-          skill.hubPath || '',
-          ...linkedApps,
-          ...skill.inactive
-        ]
-          .join(' ')
-          .toLowerCase()
-
-        if (!haystack.includes(query)) return false
-      }
-
-      if (filterApp) {
-        const hasLink = skill.links[filterApp] || skill.inactive.includes(filterApp)
-        if (!hasLink) return false
-      }
-
-      if (statusFilter === 'broken') {
-        return Object.values(skill.links).some((link) => !link.healthy)
-      }
-
-      if (statusFilter === 'unlinked') {
-        return Object.keys(skill.links).length === 0 && skill.inactive.length === 0
-      }
-
-      return true
-    })
-  }, [filterApp, searchQuery, skills, statusFilter])
+  const filteredSkills = useMemo(() => filterSkills(skills, {
+    query: searchQuery, app: filterApp, status: statusFilter, visibleApps: visibleAppSet, labels: appLabels, sort: sortOrder
+  }), [skills, searchQuery, filterApp, statusFilter, visibleAppSet, appLabels, sortOrder])
+  const filteredOrphans = useMemo(() => visibleOrphans.filter((orphan) => {
+    if (filterApp && orphan.app !== filterApp) return false
+    const haystack = `${orphan.name} ${orphan.description || ''} ${orphan.path} ${orphan.app} ${orphan.source || ''} ${appLabels[orphan.app] || ''}`.toLowerCase()
+    return searchQuery.toLowerCase().trim().split(/\s+/).every((word) => haystack.includes(word))
+  }), [visibleOrphans, filterApp, searchQuery, appLabels])
+  const counts = useMemo(() => {
+    const states = skills.map((skill) => skillState(skill, visibleAppSet))
+    return {
+      missing: states.filter((state) => state.missing).length,
+      broken: states.filter((state) => state.broken > 0).length,
+      paused: states.filter((state) => state.paused > 0).length,
+      healthy: states.filter((state) => !state.missing && state.links > 0 && !state.broken).length
+    }
+  }, [skills, visibleAppSet])
 
   const hasActiveFilters =
     Boolean(searchQuery.trim()) || Boolean(filterApp) || statusFilter !== 'all'
@@ -168,7 +196,7 @@ export default function App() {
     if (nextFilter === 'unmanaged') {
       window.setTimeout(() => {
         orphanSectionRef.current?.scrollIntoView({
-          behavior: 'smooth',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
           block: 'start'
         })
       }, 40)
@@ -183,17 +211,17 @@ export default function App() {
       return
     }
 
-    const result = await window.skillManager.revealPath(targetPath)
-    if (!result.ok) {
-      toast.error(result.error || 'Unable to reveal path')
-    }
+    try {
+      const result = await window.skillManager.revealPath(targetPath)
+      if (!result.ok) throw new Error(result.error || 'Unable to reveal path')
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Unable to reveal path') }
   }, [])
 
   const handleCopyHubPath = useCallback(async () => {
     if (!masterPath) return
 
-    await navigator.clipboard.writeText(masterPath)
-    toast.success('Hub path copied')
+    try { await navigator.clipboard.writeText(masterPath); toast.success('Hub path copied') }
+    catch { toast.error('Unable to copy the hub path') }
   }, [masterPath])
 
   const handleBrowseSkillPath = useCallback(async () => {
@@ -217,7 +245,8 @@ export default function App() {
     setBusyAction('sync')
     try {
       const result = await syncAll()
-      toast.success(`Sync: ${result.healthy} healthy, ${result.broken} broken`)
+      if (result.broken || result.missing) toast.warning(`Checked links: ${result.broken} broken, ${result.missing} missing sources`)
+      else toast.success(`All ${result.healthy} checked links are healthy`)
     } catch (e: any) {
       toast.error(e.message || 'Sync failed')
     } finally {
@@ -239,7 +268,8 @@ export default function App() {
     setBusyAction('fix')
     try {
       const result = await repairAll()
-      toast.success(`Fixed ${result.fixed} broken links`)
+      if (result.remaining || result.missing || result.failures.length) toast.warning(`Repaired ${result.fixed} links. ${result.remaining} broken links and ${result.missing} missing sources remain.`, { description: result.failures.map((failure: { name: string; error: string }) => `${failure.name}: ${failure.error}`).join('\n'), duration: 12000 })
+      else toast.success(result.fixed ? `Repaired ${result.fixed} links` : 'No broken links need repair')
     } catch (e: any) {
       toast.error(e.message || 'Repair failed')
     } finally {
@@ -261,7 +291,7 @@ export default function App() {
     setBusyAction('importAll')
     try {
       const result = await importAllUnmanaged()
-      toast.success(`Imported ${result.count} skill(s)`)
+      reportBatch(result, 'Imported')
     } catch (e: any) {
       toast.error(e.message || 'Import failed')
     } finally {
@@ -276,7 +306,7 @@ export default function App() {
         const result = await importSkill(path)
         toast.success(`Imported '${result.name ?? path}'`)
       } catch (e: any) {
-        toast.error(e.message || 'Import failed')
+        throw e
       } finally {
         setBusyAction(null)
       }
@@ -288,36 +318,36 @@ export default function App() {
     async (skill: string, app: string, alias?: string) => {
       try {
         await linkSkill(skill, app, alias)
-        toast.success(`Linked '${skill}' → ${app}`)
+        toast.success(`Linked '${skill}' → ${appLabels[app] || app}`)
       } catch (e: any) {
-        toast.error(e.message || 'Link failed')
+        throw e
       }
     },
-    [linkSkill]
+    [linkSkill, appLabels]
   )
 
   const handlePause = useCallback(
     async (skill: string, app: string) => {
       try {
         await pauseSkillLink(skill, app)
-        toast.success(`Paused '${skill}' in ${app}`)
+        toast.success(`Paused '${skill}' in ${appLabels[app] || app}`)
       } catch (e: any) {
         toast.error(e.message || 'Pause failed')
       }
     },
-    [pauseSkillLink]
+    [pauseSkillLink, appLabels]
   )
 
   const handleResume = useCallback(
     async (skill: string, app: string) => {
       try {
         await resumeSkillLink(skill, app)
-        toast.success(`Resumed '${skill}' in ${app}`)
+        toast.success(`Resumed '${skill}' in ${appLabels[app] || app}`)
       } catch (e: any) {
         toast.error(e.message || 'Resume failed')
       }
     },
-    [resumeSkillLink]
+    [resumeSkillLink, appLabels]
   )
 
   const handleRename = useCallback(
@@ -326,7 +356,7 @@ export default function App() {
         await renameSkill(oldName, newName)
         toast.success(`Renamed '${oldName}' → '${newName}'`)
       } catch (e: any) {
-        toast.error(e.message || 'Rename failed')
+        throw e
       }
     },
     [renameSkill]
@@ -336,7 +366,7 @@ export default function App() {
     async (skill: string) => {
       if (
         !confirmAction(
-          `Remove '${skill}' from the hub and delete all managed links to it?`
+          `Remove '${skill}' and its active app links? Its source will be kept in the hub’s .trash folder for recovery.`
         )
       ) {
         return
@@ -344,7 +374,7 @@ export default function App() {
 
       try {
         await removeSkill(skill)
-        toast.success(`Removed '${skill}'`)
+        toast.success(`Removed '${skill}'. Its source is retained in the hub’s .trash folder.`)
       } catch (e: any) {
         toast.error(e.message || 'Remove failed')
       }
@@ -356,9 +386,12 @@ export default function App() {
     async (nextSettings: AppSettings) => {
       const patch: AppSettingsPatch = {
         theme: nextSettings.theme,
+        appIconTheme: nextSettings.appIconTheme,
         defaultViewMode: nextSettings.defaultViewMode,
         autoRefresh: nextSettings.autoRefresh,
-        confirmDestructiveActions: nextSettings.confirmDestructiveActions
+        confirmDestructiveActions: nextSettings.confirmDestructiveActions,
+        hiddenAppIds: nextSettings.hiddenAppIds,
+        customApps: nextSettings.customApps
       }
 
       if (settings.hubPathSource !== 'env') {
@@ -370,8 +403,7 @@ export default function App() {
 
       const result = await saveSettings(patch)
       if (!result.ok || !result.data) {
-        toast.error(result.error || 'Failed to save settings')
-        return
+        throw new Error(result.error || 'Failed to save settings')
       }
 
       if (patch.hubPath && patch.hubPath !== settings.hubPath) {
@@ -405,6 +437,8 @@ export default function App() {
             ? 'Skill hub created and legacy skills migrated'
             : 'Skill hub initialized'
         )
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Unable to initialize the hub')
       } finally {
         setHubSetupBusy(false)
       }
@@ -421,6 +455,8 @@ export default function App() {
         return
       }
       setHubSetupOpen(false)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to update setup status')
     } finally {
       setHubSetupBusy(false)
     }
@@ -432,24 +468,24 @@ export default function App() {
         if (enabled) {
           // Activation is non-destructive — apply immediately.
           const result = await resumeApp(app)
-          toast.success(`Resumed ${result.count} skills in ${app}`)
+          reportBatch(result, `Resumed in ${appLabels[app] || app}:`)
         } else {
           const managedCount = appStatus?.[app]?.active ?? 0
           if (
             !confirmAction(
-              `Pause ${managedCount} managed link${managedCount === 1 ? '' : 's'} in ${app}? You can resume any time.`
+              `Pause ${managedCount} managed link${managedCount === 1 ? '' : 's'} in ${appLabels[app] || app}? You can resume any time.`
             )
           ) {
             return
           }
           const result = await pauseApp(app)
-          toast.success(`Paused ${result.count} skills in ${app}`)
+          reportBatch(result, `Paused in ${appLabels[app] || app}:`)
         }
       } catch (e: any) {
         toast.error(e.message || 'Operation failed')
       }
     },
-    [appStatus, confirmAction, pauseApp, resumeApp]
+    [appStatus, confirmAction, pauseApp, resumeApp, appLabels]
   )
 
   const handleImportOrphan = useCallback(
@@ -464,12 +500,32 @@ export default function App() {
     [importSkill]
   )
 
+  const handleUnlink = useCallback(async (skill: string, app: string) => {
+    if (!confirmAction(`Disconnect '${skill}' from ${appLabels[app] || app}? The hub source will be kept.`)) return
+    try { await unlinkSkill(skill, app); toast.success('App disconnected') }
+    catch (error) { toast.error(error instanceof Error ? error.message : 'Unable to disconnect app') }
+  }, [confirmAction, unlinkSkill, appLabels])
+
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        document.getElementById('skill-search')?.focus()
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === ',' && !mutating) {
+        event.preventDefault(); setSettingsOpen(true)
+      }
+    }
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  }, [mutating])
+
   return (
     <>
       <Layout
         masterPath={masterPath}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
+        appIconTheme={settings.appIconTheme}
         onSync={handleSync}
         onFix={handleFix}
         onImportAll={handleImportAll}
@@ -477,22 +533,25 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
         onRevealHubPath={() => handleRevealPath(masterPath)}
         onCopyHubPath={handleCopyHubPath}
-        busyAction={busyAction}
+        busyAction={busyAction || (mutating ? 'mutation' : null)}
+        lastUpdated={lastUpdated}
+        preview={!isDesktop}
         refreshing={refreshing}
       >
+        {settingsError && <p role="alert" className="form-error">Unable to load settings: {settingsError}</p>}
         {error ? (
-          <div className="flex flex-col items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-300 sm:flex-row sm:items-center sm:justify-between">
+          <div role="alert" className="flex flex-col items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-[var(--destructive)] sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
               <AlertTriangle size={16} className="mt-0.5 shrink-0" />
               <div>
                 <p className="font-medium">Unable to load skills</p>
-                <p className="mt-0.5 text-red-200/80">{error}</p>
+                <p className="mt-0.5 text-[var(--destructive)]/80">{error}</p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => refresh()}
-              className="inline-flex shrink-0 items-center gap-1.5 self-stretch rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-200 transition-colors hover:bg-red-500/20 sm:self-auto"
+              className="inline-flex shrink-0 items-center gap-1.5 self-stretch rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-[var(--destructive)] transition-colors hover:bg-red-500/20 sm:self-auto"
               aria-label="Retry loading skills"
             >
               <RotateCw size={13} />
@@ -501,75 +560,104 @@ export default function App() {
           </div>
         ) : null}
 
-        <StatsBar
-          total={data?.total || 0}
-          healthy={data?.healthy || 0}
-          broken={data?.broken || 0}
-          orphans={data?.orphans || 0}
-          unlinked={unlinkedCount}
-          loading={loading && !data}
-          activeFilter={statusFilter}
-          onFilterChange={handleStatusFilterChange}
-        />
-
-        <SearchFilter
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          filterApp={filterApp}
-          onFilterAppChange={setFilterApp}
-          apps={apps}
-          resultCount={filteredSkills.length}
-          totalCount={skills.length}
-          hasActiveFilters={hasActiveFilters}
-          onClearFilters={clearFilters}
-        />
-
-        <AppToggleBar
-          apps={apps}
-          appStatus={appStatus}
-          onToggle={handleToggleApp}
-        />
-
-        {viewMode === 'grid' ? (
-          <SkillGrid
-            skills={filteredSkills}
-            apps={apps}
-            loading={loading && !data}
-            masterPath={masterPath}
-            onLink={(skill: string) => setLinkModal({ open: true, skill })}
-            onRename={(skill: string) => setRenameModal({ open: true, skill })}
-            onRemove={handleRemove}
-            onRemoveLink={handlePause}
-            onActivate={handleResume}
-            onRevealPath={handleRevealPath}
-            hasActiveFilters={hasActiveFilters}
-            onClearFilters={clearFilters}
+        <fieldset disabled={mutating || Boolean(busyAction)} className="min-w-0 flex flex-col gap-4 lg:flex-row lg:items-start">
+          <AppToggleBar
+            apps={visibleAppDefinitions}
+            discoveredCounts={discoveredCounts}
+            appStatus={appStatus}
+            selectedApp={filterApp}
+            totalSkills={skills.length}
+            onSelect={setFilterApp}
+            onToggle={handleToggleApp}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
-        ) : (
-          <SkillKanban
-            skills={filteredSkills}
-            apps={apps}
-            loading={loading && !data}
-            masterPath={masterPath}
-            onLink={(skill: string) => setLinkModal({ open: true, skill })}
-            onRename={(skill: string) => setRenameModal({ open: true, skill })}
-            onRemove={handleRemove}
-            onRemoveLink={handlePause}
-            onActivate={handleResume}
-            onRevealPath={handleRevealPath}
-          />
-        )}
 
-        <div ref={orphanSectionRef}>
-          <OrphanSection
-            orphans={data?.orphanDetails || []}
-            onImport={handleImportOrphan}
-            forceExpanded={statusFilter === 'unmanaged'}
-            onRevealPath={handleRevealPath}
-          />
-        </div>
+          <div className="min-w-0 flex-1 space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-3 pb-1 pt-1">
+              <h2 className="library-title min-w-0 break-words">
+                {statusFilter === 'unmanaged' ? 'Unmanaged skills' : filterApp ? `${appLabels[filterApp] || filterApp} skills` : 'Skill library'}
+              </h2>
+              <span className="shrink-0 text-xs text-[var(--muted-foreground)]">
+                {mutating ? 'Saving changes…' : `${apps.length} visible apps`}
+              </span>
+            </div>
+            {filterApp && (discoveredCounts[filterApp] || 0) > 0 && <p className="text-xs leading-5 text-[var(--muted-foreground)]">{(appStatus?.[filterApp]?.active || 0) + (appStatus?.[filterApp]?.inactive || 0)} managed skills · {discoveredCounts[filterApp]} installed outside the hub, listed below. Matching names at different source paths are kept separate.</p>}
+            <SearchFilter
+              sortOrder={sortOrder}
+              onSortChange={setSortOrder}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              resultCount={statusFilter === 'unmanaged' ? filteredOrphans.length : filteredSkills.length + filteredOrphans.length}
+              totalCount={statusFilter === 'unmanaged' ? visibleOrphans.length : skills.length + visibleOrphans.length}
+              hasActiveFilters={hasActiveFilters}
+              onClearFilters={clearFilters}
+            />
+
+            <StatsBar
+              total={data?.total || 0}
+              healthy={counts.healthy}
+              broken={counts.broken}
+              missing={counts.missing}
+              paused={counts.paused}
+              orphans={visibleOrphans.length}
+              unlinked={unlinkedCount}
+              loading={loading && !data}
+              activeFilter={statusFilter}
+              onFilterChange={handleStatusFilterChange}
+            />
+
+            {statusFilter === 'unmanaged' || (!loading && !filteredSkills.length && filteredOrphans.length > 0) ? null : viewMode === 'grid' || (!filteredSkills.length && !loading) ? (
+              <SkillGrid
+                onInspect={setInspectedSkill}
+                skills={filteredSkills}
+                apps={apps}
+                appLabels={appLabels}
+                loading={loading && !data}
+                masterPath={masterPath}
+                onLink={(skill: string) => setLinkModal({ open: true, skill })}
+                onRename={(skill: string) => setRenameModal({ open: true, skill })}
+                onRemove={handleRemove}
+                onRemoveLink={handlePause}
+                onActivate={handleResume}
+                onRevealPath={handleRevealPath}
+                hasActiveFilters={hasActiveFilters}
+                onClearFilters={clearFilters}
+                onImport={() => setImportModalOpen(true)}
+              />
+            ) : (
+              <SkillKanban
+                onInspect={setInspectedSkill}
+                skills={filteredSkills}
+                apps={apps}
+                appLabels={appLabels}
+                loading={loading && !data}
+                masterPath={masterPath}
+                onLink={(skill: string) => setLinkModal({ open: true, skill })}
+                onRename={(skill: string) => setRenameModal({ open: true, skill })}
+                onRemove={handleRemove}
+                onRemoveLink={handlePause}
+                onActivate={handleResume}
+                onRevealPath={handleRevealPath}
+              />
+            )}
+
+            {statusFilter === 'unmanaged' && !filteredOrphans.length && <section className="empty-state"><h2>No unmanaged skills match</h2><p>Choose another app or clear your filters.</p><button className="secondary-button mt-4" onClick={clearFilters}>Clear filters</button></section>}
+            <div ref={orphanSectionRef}>
+              <OrphanSection
+                orphans={filteredOrphans}
+                appLabels={appLabels}
+                onImport={handleImportOrphan}
+                forceExpanded={statusFilter === 'unmanaged' || Boolean(filterApp) || Boolean(searchQuery.trim())}
+                onRevealPath={handleRevealPath}
+              />
+            </div>
+          </div>
+        </fieldset>
       </Layout>
 
+      <SkillDetailsModal skill={skills.find((skill) => skill.name === inspectedSkill)} appLabels={appLabels} busy={mutating} onClose={() => setInspectedSkill(null)} onReveal={handleRevealPath} onLink={(skill) => { setInspectedSkill(null); setLinkModal({ open: true, skill }) }} onUnlink={handleUnlink} />
       <ImportModal
         open={importModalOpen}
         onClose={() => setImportModalOpen(false)}
@@ -580,7 +668,8 @@ export default function App() {
       <LinkModal
         open={linkModal.open}
         skill={linkModal.skill}
-        apps={apps}
+        apps={apps.filter((app) => !skills.find((skill) => skill.name === linkModal.skill)?.links[app])}
+        appLabels={appLabels}
         onClose={() => setLinkModal({ open: false, skill: '' })}
         onLink={handleLink}
       />

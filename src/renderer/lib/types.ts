@@ -7,6 +7,7 @@ export interface SkillInfo {
   name: string
   type: string
   path: string
+  sourceMissing?: boolean
   hubPath?: string
   description: string
   links: Record<string, SkillLink>
@@ -18,6 +19,9 @@ export interface OrphanInfo {
   app: string
   path: string
   isSymlink: boolean
+  description?: string
+  readOnly?: boolean
+  source?: 'plugin' | 'built-in' | 'cli'
 }
 
 export interface SkillsData {
@@ -29,6 +33,11 @@ export interface SkillsData {
   orphanDetails: OrphanInfo[]
 }
 
+export interface BatchResult {
+  count: number
+  failures: Array<{ name: string; error: string }>
+}
+
 export interface AppStatus {
   active: number
   inactive: number
@@ -36,23 +45,47 @@ export interface AppStatus {
 }
 
 export type AppTheme = 'dark' | 'light'
+export type AppIconTheme = 'dark' | 'light'
 export type ViewModeSetting = 'grid' | 'kanban'
+
+export interface CustomAppDefinition {
+  id: string
+  label: string
+  path: string
+}
+
+export interface AppDefinition {
+  id: string
+  label: string
+  primary: string
+  paths: string[]
+  source: 'built-in' | 'custom'
+  discoveryRoots?: Array<{ path: string; source: 'plugin' | 'built-in' | 'cli' }>
+}
 
 export interface AppSettings {
   theme: AppTheme
+  appIconTheme: AppIconTheme
   defaultViewMode: ViewModeSetting
   autoRefresh: boolean
   confirmDestructiveActions: boolean
   hubPath: string
   hubPathSource: 'env' | 'custom' | 'default'
+  hiddenAppIds: string[]
+  customApps: CustomAppDefinition[]
+  appCatalog: AppDefinition[]
 }
 
 export interface AppSettingsPatch {
   theme?: AppTheme
+  appIconTheme?: AppIconTheme
   defaultViewMode?: ViewModeSetting
   autoRefresh?: boolean
   confirmDestructiveActions?: boolean
+  sourceMissing?: boolean
   hubPath?: string
+  hiddenAppIds?: string[]
+  customApps?: CustomAppDefinition[]
 }
 
 export interface HubSetupStatus {
@@ -98,7 +131,7 @@ declare global {
       removeSkill: (skill: string) => Promise<IpcResult>
       syncSkills: (fix: boolean) => Promise<IpcResult>
       getMasterPath: () => Promise<string>
-      getApps: () => Promise<string[]>
+      getApps: () => Promise<AppDefinition[]>
       getSettings: () => Promise<IpcResult<AppSettings>>
       updateSettings: (patch: AppSettingsPatch) => Promise<IpcResult<AppSettings>>
       chooseHubDirectory: () => Promise<IpcResult & { path?: string | null }>

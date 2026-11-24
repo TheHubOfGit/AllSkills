@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { ipcMain, type BrowserWindow } from 'electron'
 import {
   activateSkill,
   deactivateSkill,
@@ -7,14 +7,13 @@ import {
   importAll,
   importSkill,
   linkSkill,
-  moveHubDirectory,
   removeSkillEntirely,
   renameSkillOp,
   syncAll,
+  setAppPaused,
   unlinkSkill
 } from './core/operations'
-import { loadManifest } from './core/manifest'
-import { getMasterPath, VALID_APPS } from './core/config'
+import { getAppDefinitions, getMasterPath } from './core/config'
 import {
   chooseHubDirectory,
   chooseSkillPath,
@@ -25,9 +24,19 @@ import {
   runHubSetup,
   updateAppSettings
 } from './settings'
+import { applyRuntimeAppIcon } from './app-icon'
 
-export function registerIpcHandlers(): void {
-  ipcMain.handle('skills:list', async () => {
+export function registerIpcHandlers(getWindow: () => BrowserWindow | null, onConfigurationChanged: () => void): void {
+  const handle: typeof ipcMain.handle = (channel, listener) => {
+    ipcMain.handle(channel, (event, ...args) => {
+      const window = getWindow()
+      if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
+        throw new Error('This request did not come from the AllSkills window.')
+      }
+      return listener(event, ...args)
+    })
+  }
+  handle('skills:list', async () => {
     try {
       return { ok: true, data: getSkillsData() }
     } catch (e: any) {
@@ -35,25 +44,24 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('skills:import', async (_event, sourcePath: string) => {
+  handle('skills:import', async (_event, sourcePath: string) => {
     try {
-      const name = importSkill(sourcePath, true)
+      const name = importSkill(sourcePath)
       return { ok: true, name }
     } catch (e: any) {
       return { ok: false, error: e.message }
     }
   })
 
-  ipcMain.handle('skills:importAll', async (_event, appFilter?: string) => {
+  handle('skills:importAll', async (_event, appFilter?: string) => {
     try {
-      const imported = importAll(appFilter)
-      return { ok: true, imported, count: imported.length }
+      return { ok: true, ...importAll(appFilter) }
     } catch (e: any) {
       return { ok: false, error: e.message }
     }
   })
 
-  ipcMain.handle(
+  handle(
     'skills:link',
     async (_event, skill: string, app: string, alias?: string) => {
       try {
@@ -65,7 +73,7 @@ export function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle('skills:unlink', async (_event, skill: string, app: string) => {
+  handle('skills:unlink', async (_event, skill: string, app: string) => {
     try {
       unlinkSkill(skill, app)
       return { ok: true }
@@ -74,7 +82,7 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle(
+  handle(
     'skills:deactivate',
     async (_event, skill: string, app: string) => {
       try {
@@ -86,7 +94,7 @@ export function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle(
+  handle(
     'skills:activate',
     async (_event, skill: string, app: string) => {
       try {
@@ -98,47 +106,16 @@ export function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle('skills:deactivateApp', async (_event, app: string) => {
-    try {
-      const manifest = loadManifest()
-      let count = 0
-      for (const skillName of Object.keys(manifest.skills)) {
-        if (manifest.skills[skillName].links[app]) {
-          try {
-            deactivateSkill(skillName, app)
-            count++
-          } catch {
-            // skip
-          }
-        }
-      }
-      return { ok: true, count }
-    } catch (e: any) {
-      return { ok: false, error: e.message }
-    }
+  handle('skills:deactivateApp', async (_event, app: string) => {
+    try { return { ok: true, ...setAppPaused(app, true) } }
+    catch (error) { return { ok: false, error: String(error) } }
+  })
+  handle('skills:activateApp', async (_event, app: string) => {
+    try { return { ok: true, ...setAppPaused(app, false) } }
+    catch (error) { return { ok: false, error: String(error) } }
   })
 
-  ipcMain.handle('skills:activateApp', async (_event, app: string) => {
-    try {
-      const manifest = loadManifest()
-      let count = 0
-      for (const skillName of Object.keys(manifest.skills)) {
-        if (manifest.skills[skillName].inactive?.[app]) {
-          try {
-            activateSkill(skillName, app)
-            count++
-          } catch {
-            // skip
-          }
-        }
-      }
-      return { ok: true, count }
-    } catch (e: any) {
-      return { ok: false, error: e.message }
-    }
-  })
-
-  ipcMain.handle('skills:appStatus', async () => {
+  handle('skills:appStatus', async () => {
     try {
       return { ok: true, data: getAppStatus() }
     } catch (e: any) {
@@ -146,7 +123,7 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle(
+  handle(
     'skills:rename',
     async (_event, oldName: string, newName: string) => {
       try {
@@ -158,7 +135,7 @@ export function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle('skills:remove', async (_event, skill: string) => {
+  handle('skills:remove', async (_event, skill: string) => {
     try {
       removeSkillEntirely(skill)
       return { ok: true }
@@ -167,30 +144,34 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('skills:sync', async (_event, fix: boolean) => {
+  handle('skills:sync', async (_event, fix: boolean) => {
     try {
+      if (typeof fix !== 'boolean') throw new Error('Repair must be true or false.')
       const results = syncAll(fix)
       return {
         ok: true,
         healthy: results.healthy.length,
         broken: results.broken.length,
         fixed: results.fixed.length,
-        orphans: results.orphans.length
+        orphans: results.orphans.length,
+        missing: results.missing.length,
+        failures: results.failures,
+        remaining: results.broken.length - results.fixed.length
       }
     } catch (e: any) {
       return { ok: false, error: e.message }
     }
   })
 
-  ipcMain.handle('app:getMasterPath', async () => {
+  handle('app:getMasterPath', async () => {
     return getMasterPath()
   })
 
-  ipcMain.handle('app:getApps', async () => {
-    return VALID_APPS
+  handle('app:getApps', async () => {
+    return getAppDefinitions()
   })
 
-  ipcMain.handle('settings:get', async () => {
+  handle('settings:get', async () => {
     try {
       return { ok: true, data: getAppSettings() }
     } catch (e: any) {
@@ -198,7 +179,7 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('settings:chooseHubDirectory', async () => {
+  handle('settings:chooseHubDirectory', async () => {
     try {
       return { ok: true, path: await chooseHubDirectory() }
     } catch (e: any) {
@@ -206,7 +187,7 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('settings:chooseSkillPath', async () => {
+  handle('settings:chooseSkillPath', async () => {
     try {
       return { ok: true, path: await chooseSkillPath() }
     } catch (e: any) {
@@ -214,7 +195,7 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('app:revealPath', async (_event, targetPath: string) => {
+  handle('app:revealPath', async (_event, targetPath: string) => {
     try {
       await revealPath(targetPath)
       return { ok: true }
@@ -223,7 +204,7 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('settings:getHubSetupStatus', async () => {
+  handle('settings:getHubSetupStatus', async () => {
     try {
       return { ok: true, data: getHubSetupStatus() }
     } catch (e: any) {
@@ -231,15 +212,18 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('settings:runHubSetup', async (_event, migrateLegacy: boolean) => {
+  handle('settings:runHubSetup', async (_event, migrateLegacy: boolean) => {
     try {
-      return { ok: true, data: runHubSetup(migrateLegacy) }
+      if (typeof migrateLegacy !== 'boolean') throw new Error('Migration must be true or false.')
+      const data = runHubSetup(migrateLegacy)
+      onConfigurationChanged()
+      return { ok: true, data }
     } catch (e: any) {
       return { ok: false, error: e.message }
     }
   })
 
-  ipcMain.handle('settings:dismissHubSetupPrompt', async () => {
+  handle('settings:dismissHubSetupPrompt', async () => {
     try {
       return { ok: true, data: dismissHubSetupPrompt() }
     } catch (e: any) {
@@ -247,9 +231,12 @@ export function registerIpcHandlers(): void {
     }
   })
 
-  ipcMain.handle('settings:update', async (_event, patch) => {
+  handle('settings:update', async (_event, patch) => {
     try {
-      return { ok: true, data: updateAppSettings(patch) }
+      const settings = updateAppSettings(patch)
+      applyRuntimeAppIcon(settings.appIconTheme)
+      onConfigurationChanged()
+      return { ok: true, data: settings }
     } catch (e: any) {
       return { ok: false, error: e.message }
     }

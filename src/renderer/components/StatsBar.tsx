@@ -1,8 +1,10 @@
-import { AlertTriangle, CirclePause, FileQuestion, Link2, Package } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CirclePause, FileQuestion, Link2, Package } from 'lucide-react'
 import type { StatusFilter } from '../App'
 
 interface StatsBarProps {
   total: number
+  missing: number
+  paused: number
   healthy: number
   broken: number
   orphans: number
@@ -14,6 +16,8 @@ interface StatsBarProps {
 
 export function StatsBar({
   total,
+  missing,
+  paused,
   healthy,
   broken,
   orphans,
@@ -27,63 +31,40 @@ export function StatsBar({
     label: string
     value: number
     icon: typeof Package
-    tone: string
+    attention?: boolean
   }> = [
-    { id: 'all', label: 'Skills', value: total, icon: Package, tone: 'text-[var(--primary)]' },
-    { id: 'broken', label: 'Broken', value: broken, icon: AlertTriangle, tone: 'text-red-400' },
-    { id: 'unlinked', label: 'Unlinked', value: unlinked, icon: CirclePause, tone: 'text-amber-400' },
-    { id: 'unmanaged', label: 'Unmanaged', value: orphans, icon: FileQuestion, tone: 'text-amber-400' }
+    { id: 'all', label: 'Skills', value: total, icon: Package },
+    { id: 'healthy', label: 'Healthy', value: healthy, icon: CheckCircle2 },
+    ...(missing > 0 ? [{ id: 'missing' as const, label: 'Missing source', value: missing, icon: FileQuestion, attention: true }] : []),
+    { id: 'paused', label: 'Paused', value: paused, icon: CirclePause },
+    { id: 'broken', label: 'Broken', value: broken, icon: AlertTriangle, attention: true },
+    { id: 'unlinked', label: 'Unlinked', value: unlinked, icon: Link2 },
+    { id: 'unmanaged', label: 'Unmanaged', value: orphans, icon: FileQuestion }
   ]
 
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--secondary)] text-[var(--primary)]">
-          <Link2 size={16} />
-        </div>
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-[var(--foreground)]">Skill health</p>
-          <p className="truncate text-xs text-[var(--muted-foreground)]">
-            {loading ? 'Loading links...' : `${healthy} healthy links across ${total} skills`}
-          </p>
-        </div>
-      </div>
+    <section className="stat-filters" aria-label="Filter by skill status" aria-busy={loading}>
+      {filterStats.map((stat) => {
+        const isUnmanagedEmpty = stat.id === 'unmanaged' && stat.value === 0
 
-      <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-        {filterStats.map((stat) => {
-          const isUnmanagedEmpty = stat.id === 'unmanaged' && stat.value === 0
-          const isActive = activeFilter === stat.id
-          const handleClick = () => {
-            if (isUnmanagedEmpty) return
-            onFilterChange(stat.id)
-          }
-
-          return (
-            <button
-              key={stat.id}
-              type="button"
-              onClick={handleClick}
-              aria-pressed={isActive}
-              disabled={isUnmanagedEmpty}
-              className={`group flex min-w-0 items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${
-                isActive
-                  ? 'border-[var(--primary)]/40 bg-[var(--primary)]/10'
-                  : 'border-[var(--border)] bg-[var(--secondary)] hover:border-[var(--border-hover)] hover:bg-[var(--accent)]'
-              } ${isUnmanagedEmpty ? 'cursor-default opacity-60 hover:border-[var(--border)] hover:bg-[var(--secondary)]' : ''}`}
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <stat.icon size={14} className={stat.tone} />
-                <span className="truncate text-xs font-medium text-[var(--muted-foreground)]">
-                  {stat.label}
-                </span>
-              </div>
-              <span className={`text-sm font-semibold tabular-nums ${stat.tone}`}>
-                {loading ? '-' : stat.value}
-              </span>
-            </button>
-          )
-        })}
-      </div>
+        return (
+          <button
+            key={stat.id}
+            type="button"
+            className="stat-filter"
+            aria-pressed={activeFilter === stat.id}
+            data-attention={stat.attention && stat.value > 0 ? 'true' : undefined}
+            disabled={isUnmanagedEmpty}
+            onClick={() => {
+              if (!isUnmanagedEmpty) onFilterChange(stat.id)
+            }}
+          >
+            <stat.icon size={14} aria-hidden="true" />
+            <span>{stat.label}</span>
+            <span className="stat-filter-count">{loading ? '-' : stat.value}</span>
+          </button>
+        )
+      })}
     </section>
   )
 }

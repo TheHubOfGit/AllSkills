@@ -11,10 +11,13 @@ import {
   Trash2
 } from 'lucide-react'
 import type { SkillInfo } from '../lib/types'
+import { AppIcon } from './AppIcon'
 
 interface SkillCardProps {
+  onInspect: (skill: string) => void
   skill: SkillInfo
   apps: string[]
+  appLabels?: Record<string, string>
   masterPath?: string
   onLink: (skill: string) => void
   onRename: (skill: string) => void
@@ -38,8 +41,10 @@ function resolveSkillPath(skill: SkillInfo, masterPath?: string): string {
 }
 
 export function SkillCard({
+  onInspect,
   skill,
   apps,
+  appLabels = {},
   masterPath,
   onLink,
   onRename,
@@ -50,162 +55,160 @@ export function SkillCard({
   compact = false,
   scopedApp
 }: SkillCardProps) {
-  const linkedCount = Object.keys(skill.links).length
-  const totalConnections = linkedCount + skill.inactive.length
-  const healthyCount = Object.values(skill.links).filter((l) => l.healthy).length
-  const brokenCount = linkedCount - healthyCount
-  const allHealthy = healthyCount === linkedCount && linkedCount > 0
+  const linkedCount = apps.filter((app) => skill.links[app]).length
+  const totalConnections = linkedCount + skill.inactive.filter((app) => apps.includes(app)).length
   const visibleApps = scopedApp ? apps.filter((app) => app === scopedApp) : apps
+  const hasVisibleConnections = visibleApps.some((app) => skill.links[app] || skill.inactive.includes(app))
   const skillPath = resolveSkillPath(skill, masterPath)
 
-  const railClass =
-    brokenCount > 0
-      ? 'bg-red-500'
-      : allHealthy
-        ? 'bg-emerald-500'
-        : linkedCount === 0 && skill.inactive.length > 0
-          ? 'bg-amber-500'
-          : 'bg-[var(--primary)]'
-
   return (
-    <div className="group relative overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--card)] transition-colors hover:border-[var(--border-hover)] hover:bg-[var(--card-hover)]">
-      {/* Status accent rail */}
-      <div className={`absolute left-0 top-0 bottom-0 w-1 ${railClass}`} />
+    <article
+      className="flex h-full min-w-0 flex-col rounded-[var(--radius-panel)] border border-[var(--border-subtle)] bg-[var(--card)] transition-colors hover:border-[var(--border-hover)] focus-within:border-[var(--border-hover)]"
+      style={{ transitionDuration: 'var(--motion-fast)', transitionTimingFunction: 'var(--ease-out)' }}
+    >
+      <div className="flex flex-1 flex-col p-4">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => onInspect(skill.name)}
+            title={`View ${skill.name}`}
+            className="skill-name min-w-0 flex-1 rounded-sm"
+            style={{ fontSize: compact ? '0.875rem' : '0.9375rem' }}
+          >
+            {skill.type === 'file' ? <FileText size={16} aria-hidden="true" /> : <Folder size={16} aria-hidden="true" />}
+            <span>{skill.name}</span>
+          </button>
+          {onRevealPath ? (
+            <button
+              type="button"
+              onClick={() => onRevealPath(skillPath)}
+              className="icon-button text-[var(--muted-foreground)]"
+              title="Reveal skill in hub"
+              aria-label={`Reveal ${skill.name} in hub`}
+            >
+              <FolderOpen size={16} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
 
-      <div className="p-4">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className={`flex-shrink-0 w-7 h-7 rounded-lg flex items-center justify-center ${allHealthy ? 'bg-emerald-500/10 text-emerald-400' : 'bg-[var(--primary)]/10 text-[var(--primary)]'}`}>
-              {skill.type === 'file' ? <FileText size={14} /> : <Folder size={14} />}
-            </div>
-            <span className="font-semibold text-[13px] text-[var(--foreground)] truncate">
-              {skill.name}
-            </span>
-            {onRevealPath ? (
-              <button
-                onClick={() => onRevealPath(skillPath)}
-                className="shrink-0 text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
-                title="Reveal skill in hub"
-                aria-label={`Reveal ${skill.name} in hub`}
-              >
-                <FolderOpen size={12} />
-              </button>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-1.5">
+        {skill.sourceMissing && <p className="status-text status-danger mt-3 self-start">Source missing</p>}
+        <div className="mt-3 min-h-[2.5rem]">
+          {skill.description && (
+            <p
+              className="line-clamp-2 break-words text-[13px] leading-5 text-[var(--muted-foreground)]"
+              title={skill.description}
+            >
+              {skill.description}
+            </p>
+          )}
+        </div>
+
+        <div className="mt-auto pt-5">
+          <div className="mb-1 flex items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+            <span>{scopedApp ? 'Connection' : 'Connections'}</span>
             {totalConnections > 0 && (
-              <span className="text-[11px] text-[var(--muted-foreground)] tabular-nums bg-[var(--secondary)] px-1.5 py-0.5 rounded">
-                {linkedCount}/{totalConnections}
+              <span
+                className="tabular-nums"
+                title={`${linkedCount} linked of ${totalConnections} total connections across enabled apps`}
+              >
+                <span aria-hidden="true">{linkedCount}/{totalConnections} linked</span>
+                <span className="sr-only">{linkedCount} linked out of {totalConnections} connections across enabled apps</span>
               </span>
             )}
           </div>
-        </div>
+          {compact && !hasVisibleConnections ? (
+            <p className="status-text status-muted mt-2">Unlinked</p>
+          ) : (
+            <ul>
+              {visibleApps.map((app) => {
+                const link = skill.links[app]
+                const isInactive = skill.inactive.includes(app)
+                if (!isInactive && !link && compact) return null
 
-        {skill.description && (
-          <p
-            className="mb-3 text-[11px] leading-snug text-[var(--muted-foreground)] overflow-hidden"
-            style={{
-              display: '-webkit-box',
-              WebkitBoxOrient: 'vertical',
-              WebkitLineClamp: 2
-            }}
-            title={skill.description}
-          >
-            {skill.description}
-          </p>
-        )}
+                const label = appLabels[app] || app
+                const connectionLabel = isInactive ? 'Paused' : !link ? 'Not linked' : link.healthy ? 'Linked' : 'Broken link'
+                const statusClass = isInactive ? 'status-warning' : !link ? 'status-muted' : link.healthy ? 'status-success' : 'status-danger'
 
-        {/* App badges */}
-        <div className="flex flex-wrap gap-1.5 mb-3">
-          {visibleApps.map((app) => {
-            const link = skill.links[app]
-            const isInactive = skill.inactive.includes(app)
-
-            if (isInactive) {
-              return (
-                <span
-                  key={app}
-                  className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-dashed border-[var(--border)] text-[var(--muted-foreground)] bg-[var(--secondary)]/50 transition-colors hover:border-[var(--border-hover)]"
-                >
-                  <span>{app}</span>
-                  <button
-                    onClick={() => onActivate(skill.name, app)}
-                    className="hover:text-emerald-400 transition-colors ml-0.5"
-                    title="Resume link"
-                    aria-label={`Resume ${app} link`}
-                  >
-                    <RotateCcw size={10} />
-                  </button>
-                </span>
-              )
-            }
-
-            if (!link) {
-              if (compact) return null
-              return (
-                <span
-                  key={app}
-                  className="inline-flex items-center text-[11px] px-2 py-1 rounded-md text-[var(--muted-foreground)]/50"
-                >
-                  {app}
-                </span>
-              )
-            }
-
-            return (
-              <span
-                key={app}
-                className={`inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border transition-colors ${
-                  link.healthy
-                    ? 'bg-emerald-500/[0.08] text-emerald-400 border-emerald-500/20'
-                    : 'bg-red-500/[0.08] text-red-400 border-red-500/20'
-                }`}
-              >
-                {link.healthy ? (
-                  <CheckCircle2 size={11} aria-hidden="true" />
-                ) : (
-                  <AlertCircle size={11} aria-hidden="true" />
-                )}
-                {app}
-                <button
-                  onClick={() => onRemoveLink(skill.name, app)}
-                  className="ml-0.5 transition-colors hover:text-amber-300"
-                  title="Pause link"
-                  aria-label={`Pause ${app} link`}
-                >
-                  <CirclePause size={10} />
-                </button>
-              </span>
-            )
-          })}
-        </div>
-
-        {/* Actions */}
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => onLink(skill.name)}
-            className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--primary)] hover:bg-[var(--primary)]/10 transition-all duration-150"
-          >
-            <Link2 size={11} />
-            Link
-          </button>
-          <button
-            onClick={() => onRename(skill.name)}
-            className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--accent)] transition-all duration-150"
-          >
-            <Pencil size={11} />
-            Rename
-          </button>
-          <button
-            onClick={() => onRemove(skill.name)}
-            className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md bg-[var(--secondary)] text-[var(--muted-foreground)] hover:text-red-400 hover:bg-red-500/10 transition-all duration-150"
-          >
-            <Trash2 size={11} />
-            Remove
-          </button>
+                return (
+                  <li key={app} className="flex min-w-0 items-center gap-2.5 py-2">
+                    <AppIcon appId={app} label={label} size={16} />
+                    <div className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-medium text-[var(--foreground)]" title={label}>
+                        {label}
+                      </span>
+                      <span className={`status-text mt-1 gap-1 ${statusClass}`}>
+                        {isInactive ? (
+                          <CirclePause size={12} aria-hidden="true" />
+                        ) : link ? (
+                          link.healthy ? <CheckCircle2 size={12} aria-hidden="true" /> : <AlertCircle size={12} aria-hidden="true" />
+                        ) : null}
+                        {connectionLabel}
+                      </span>
+                    </div>
+                    {isInactive ? (
+                      <button
+                        type="button"
+                        disabled={skill.sourceMissing}
+                        onClick={() => onActivate(skill.name, app)}
+                        className="connection text-[var(--warning)]"
+                        title={skill.sourceMissing ? 'Resume unavailable: source missing' : 'Resume link'}
+                        aria-label={`Resume ${skill.name} in ${label}${skill.sourceMissing ? ', unavailable while the source is missing' : ''}`}
+                      >
+                        <RotateCcw size={15} aria-hidden="true" />
+                      </button>
+                    ) : link ? (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveLink(skill.name, app)}
+                        className="connection text-[var(--muted-foreground)]"
+                        title="Pause link"
+                        aria-label={`${link.healthy ? 'Pause' : 'Pause broken'} ${skill.name} link in ${label}`}
+                      >
+                        <CirclePause size={15} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
         </div>
       </div>
-    </div>
+
+      <div className="flex flex-wrap items-center gap-1 border-t border-[var(--border-subtle)] px-3 py-3">
+        <button
+          type="button"
+          disabled={skill.sourceMissing}
+          onClick={() => onLink(skill.name)}
+          className="secondary-button"
+          style={{ padding: '6px 10px' }}
+          aria-label={`Link ${skill.name}`}
+        >
+          <Link2 size={14} aria-hidden="true" />
+          Link
+        </button>
+        <button
+          type="button"
+          disabled={skill.sourceMissing}
+          onClick={() => onRename(skill.name)}
+          className="quiet-button"
+          style={{ padding: '6px 8px' }}
+          aria-label={`Rename ${skill.name}`}
+        >
+          <Pencil size={14} aria-hidden="true" />
+          Rename
+        </button>
+        <button
+          type="button"
+          onClick={() => onRemove(skill.name)}
+          className="quiet-button"
+          style={{ padding: '6px 8px', color: 'var(--destructive)' }}
+          aria-label={`Remove ${skill.name}`}
+        >
+          <Trash2 size={14} aria-hidden="true" />
+          Remove
+        </button>
+      </div>
+    </article>
   )
 }

@@ -1,55 +1,41 @@
-import { app, BrowserWindow, nativeImage, shell } from 'electron'
-import { existsSync } from 'fs'
+import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'path'
 import { watch, type FSWatcher } from 'chokidar'
 import { registerIpcHandlers } from './ipc'
 import { getAllAppSkillDirs, getMasterPath } from './core/config'
+import { getAppSettings } from './settings'
+import { applyRuntimeAppIcon, resolveRuntimeIconPath } from './app-icon'
 
 let mainWindow: BrowserWindow | null = null
 let fileWatcher: FSWatcher | null = null
 let watcherDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let isQuitting = false
 
-function resolveRuntimeIconPath(): string | undefined {
-  const candidates = [
-    join(app.getAppPath(), 'build', 'icon.png'),
-    join(process.cwd(), 'build', 'icon.png'),
-    join(process.resourcesPath, 'icon.png'),
-    join(process.resourcesPath, 'build', 'icon.png')
-  ]
-
-  return candidates.find((candidate) => existsSync(candidate))
-}
-
 function createWindow(): void {
-  const iconPath = resolveRuntimeIconPath()
-
-  if (process.platform === 'darwin' && iconPath) {
-    const dockIcon = nativeImage.createFromPath(iconPath)
-    if (!dockIcon.isEmpty()) {
-      app.dock?.setIcon(dockIcon)
-    }
-  }
+  const iconTheme = getAppSettings().appIconTheme
+  const iconPath = resolveRuntimeIconPath(iconTheme)
 
   mainWindow = new BrowserWindow({
-    width: 1200,
+    width: 1360,
+    show: false,
     height: 800,
-    minWidth: 900,
+    minWidth: 760,
     minHeight: 600,
     title: 'AllSkills',
-    titleBarStyle: 'hiddenInset',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: process.platform === 'darwin' ? { x: 18, y: 16 } : undefined,
     backgroundColor: '#0f1117',
     icon: iconPath,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
     }
   })
 
   mainWindow.on('ready-to-show', () => {
+    applyRuntimeAppIcon(iconTheme)
     mainWindow?.show()
   })
 
@@ -62,9 +48,18 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    try {
+      if (/^https?:$/.test(new URL(url).protocol)) {
+        void shell.openExternal(url).catch((error) => console.error('Unable to open external link', error))
+      }
+    } catch { /* Ignore invalid external URLs. */ }
     return { action: 'deny' }
   })
+
+  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+  mainWindow.webContents.on('will-attach-webview', (event) => event.preventDefault())
+  mainWindow.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  mainWindow.webContents.session.setPermissionCheckHandler(() => false)
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
@@ -73,9 +68,17 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
+const hasInstanceLock = app.requestSingleInstanceLock()
+if (!hasInstanceLock) app.quit()
+app.on('second-instance', () => {
+  if (mainWindow?.isMinimized()) mainWindow.restore()
+  mainWindow?.show()
+  mainWindow?.focus()
+})
+
+if (hasInstanceLock) app.whenReady().then(() => {
   app.setName('AllSkills')
-  registerIpcHandlers()
+  registerIpcHandlers(() => mainWindow, updateWatchedPaths)
   createWindow()
   startFileWatcher()
 
@@ -120,10 +123,13 @@ app.on('before-quit', async (event) => {
 
 function startFileWatcher(): void {
   const dirs = [getMasterPath(), ...getAllAppSkillDirs()]
+  watchedPaths = new Set(dirs)
 
   fileWatcher = watch(dirs, {
     ignoreInitial: true,
-    depth: 2,
+    followSymlinks: false,
+    ignored: (candidate) => candidate.includes(`${join(getMasterPath(), ".trash")}`) || /(?:^|[/\\])(?:node_modules|\.git)(?:[/\\]|$)/.test(candidate) || /manifest\.json\..*\.tmp$/.test(candidate),
+    depth: 4,
     ignorePermissionErrors: true
   })
 
@@ -146,4 +152,17 @@ function startFileWatcher(): void {
   fileWatcher.on('addDir', notify)
   fileWatcher.on('unlinkDir', notify)
   fileWatcher.on('change', notify)
+  fileWatcher.on('error', (error) => console.error('Skill watcher error:', error))
+}
+
+let watchedPaths = new Set<string>()
+function updateWatchedPaths(): void {
+  if (!fileWatcher || isQuitting) return
+  const next = new Set([getMasterPath(), ...getAllAppSkillDirs()])
+  const previous = watchedPaths.size ? watchedPaths : new Set(fileWatcher.getWatched ? Object.keys(fileWatcher.getWatched()) : [])
+  const removed = [...previous].filter((directory) => !next.has(directory))
+  fileWatcher.add([...next])
+  if (removed.length) fileWatcher.unwatch(removed)
+  watchedPaths = next
+  mainWindow?.webContents.send('skills:changed')
 }

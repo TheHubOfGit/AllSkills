@@ -1,0 +1,100 @@
+import * as path from 'path'
+import * as fs from 'fs-extra'
+import { createSymlink, isSymlink, pathExists } from './platform'
+
+export function validateName(value: unknown, label = 'Skill name'): asserts value is string {
+  if (typeof value !== 'string' || !value.trim() || value !== value.trim() ||
+    value.length > 200 || /[<>:"/\\|?*\x00-\x1f]/.test(value) ||
+    value.startsWith('.') || /[. ]$/.test(value) ||
+    /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value) ||
+    ['__proto__', 'constructor', 'prototype', 'manifest.json', 'manifest.json.bak'].includes(value)) {
+    throw new Error(`${label} must be a plain file name without path separators, reserved names, or leading dots.`)
+  }
+}
+
+export function managedPath(hub: string, relative: string): string {
+  const name = relative.replace(/\/$/, '')
+  validateName(name, 'Manifest path')
+  return path.join(hub, name)
+}
+
+export function linkPointsTo(link: string, target: string): boolean {
+  if (!isSymlink(link)) return false
+  const rawTarget = path.resolve(path.dirname(link), fs.readlinkSync(link))
+  if (rawTarget === path.resolve(target)) return true
+  try { return fs.realpathSync(link) === fs.realpathSync(target) } catch { return false }
+}
+
+/** A synchronous journal: if any filesystem step or manifest commit fails,
+ * restore preceding steps in reverse order. Never overwrite an unrelated file. */
+export class FileTransaction {
+  private undo: Array<() => void> = []
+
+  move(source: string, destination: string): void {
+    if (pathExists(destination)) throw new Error(`'${destination}' already exists. Nothing was replaced.`)
+    fs.moveSync(source, destination, { overwrite: false })
+    this.undo.push(() => fs.moveSync(destination, source, { overwrite: false }))
+  }
+
+  removeLink(link: string, target: string): void {
+    if (!pathExists(link)) return
+    if (!linkPointsTo(link, target)) {
+      throw new Error(`'${link}' is no longer this skill's managed link. Move it aside before retrying.`)
+    }
+    const originalTarget = fs.readlinkSync(link)
+    fs.unlinkSync(link)
+    this.undo.push(() => fs.symlinkSync(originalTarget, link, process.platform === 'win32' ? 'junction' : undefined))
+  }
+
+  link(target: string, link: string, repair = false): void {
+    if (linkPointsTo(link, target)) return
+    if (pathExists(link)) {
+      if (!repair || !isSymlink(link)) throw new Error(`'${link}' already exists. Nothing was replaced.`)
+      const previousTarget = fs.readlinkSync(link)
+      fs.unlinkSync(link)
+      this.undo.push(() => fs.symlinkSync(previousTarget, link, process.platform === 'win32' ? 'junction' : undefined))
+    }
+    fs.ensureDirSync(path.dirname(link))
+    createSymlink(target, link)
+    this.undo.push(() => fs.unlinkSync(link))
+  }
+
+  run<T>(work: () => T): T {
+    try { return work() } catch (error) {
+      const failures: string[] = []
+      for (const undo of this.undo.reverse()) {
+        try { undo() } catch (rollbackError) { failures.push(String(rollbackError)) }
+      }
+      if (failures.length) throw new Error(`${String(error)}. Some changes could not be restored: ${failures.join('; ')}`)
+      throw error
+    }
+  }
+}
+
+/** Resolve symlinked ancestors even when the final destination does not exist. */
+export function canonicalPath(value: string): string {
+  let existing = path.resolve(value)
+  const suffix: string[] = []
+  while (!fs.existsSync(existing)) {
+    const parent = path.dirname(existing)
+    if (parent === existing) break
+    suffix.unshift(path.basename(existing))
+    existing = parent
+  }
+  return path.join(fs.realpathSync(existing), ...suffix)
+}
+
+/** Resolve directory aliases without resolving the skill symlink itself. */
+export function linkLocation(value: string): string {
+  return path.join(canonicalPath(path.dirname(value)), path.basename(value))
+}
+
+export function uniqueLinkPaths(paths: string[]): string[] {
+  const seen = new Set<string>()
+  return paths.filter((candidate) => {
+    const location = linkLocation(candidate)
+    if (seen.has(location)) return false
+    seen.add(location)
+    return true
+  })
+}

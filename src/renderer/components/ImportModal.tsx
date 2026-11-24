@@ -1,10 +1,12 @@
+import { Modal } from './Modal'
+import { useAsyncForm } from '../hooks/useAsyncForm'
 import { useState, useEffect } from 'react'
 import { FolderOpen, X } from 'lucide-react'
 
 interface ImportModalProps {
   open: boolean
   onClose: () => void
-  onImport: (path: string) => void
+  onImport: (path: string) => Promise<void>
   onBrowsePath?: () => Promise<string | null>
 }
 
@@ -21,22 +23,14 @@ export function ImportModal({
     if (open) setPath('')
   }, [open])
 
-  useEffect(() => {
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose()
-    }
-    if (open) window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
-  }, [open, onClose])
+  const { busy, error, submit, setError } = useAsyncForm(open)
 
   if (!open) return null
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (path.trim()) {
-      onImport(path.trim())
-      onClose()
-    }
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!path.trim() || busy) return
+    void submit(async () => { await onImport(path.trim()); onClose() })
   }
 
   const handleBrowse = async () => {
@@ -48,81 +42,74 @@ export function ImportModal({
       if (selectedPath) {
         setPath(selectedPath)
       }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to browse for a skill.')
     } finally {
       setBrowsing(false)
     }
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--modal-overlay)] px-4 backdrop-blur-md"
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div className="w-full max-w-lg rounded-xl border border-[var(--border)] bg-[var(--modal-surface)] p-5 shadow-[0_24px_80px_rgba(15,23,42,0.18)]">
-        <div className="mb-6 flex items-start justify-between gap-4">
-          <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--primary)]">
-              Add Skill
-            </p>
-            <h2 className="text-xl font-semibold tracking-tight text-[var(--foreground)]">
-              Import Skill
-            </h2>
-            <p className="mt-2 text-sm text-[var(--muted-foreground)]">
-              Paste a skill directory or file path and it will be added to your hub.
+    <Modal open={open} title="Import skill" busy={busy} onClose={onClose}>
+      <div className="modal-content">
+        <div className="modal-header">
+          <div className="min-w-0">
+            <h2 className="modal-title">Import skill</h2>
+            <p className="modal-description">
+              Move a skill into your hub and leave a link at its original location. Existing hub skills are preserved.
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg border border-[var(--border)] p-2 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+            disabled={busy}
+            aria-label="Close import skill"
+            className="icon-button text-[var(--muted-foreground)]"
           >
             <X size={18} />
           </button>
         </div>
 
         <form onSubmit={handleSubmit}>
-          <label className="mb-2 block text-sm font-medium text-[var(--muted-foreground)]">
-            Path to skill directory or file
-          </label>
-          <div className="mb-4 flex flex-col gap-2 sm:flex-row">
-            <input
-              type="text"
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-              placeholder="~/.claude/skills/my-skill"
-              autoFocus
-              className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--input)] px-3 text-sm text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]/25"
-            />
-            {onBrowsePath ? (
-              <button
-                type="button"
-                onClick={handleBrowse}
-                disabled={browsing}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--secondary)] px-3 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--accent)] disabled:opacity-60"
-              >
-                <FolderOpen size={15} />
-                {browsing ? 'Browsing...' : 'Browse'}
-              </button>
-            ) : null}
-          </div>
+          <fieldset disabled={busy} className="min-w-0">
+            <label htmlFor="import-path" className="form-label">
+              Path to skill directory or file
+            </label>
+            <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+              <input
+                id="import-path"
+                type="text"
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+                placeholder="~/.claude/skills/my-skill"
+                autoFocus
+                className="form-control flex-1 font-mono"
+              />
+              {onBrowsePath ? (
+                <button
+                  type="button"
+                  onClick={handleBrowse}
+                  disabled={browsing}
+                  className="secondary-button shrink-0"
+                >
+                  <FolderOpen size={16} />
+                  {browsing ? 'Browsing…' : 'Browse'}
+                </button>
+              ) : null}
+            </div>
 
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-[var(--border)] px-4 py-2.5 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--secondary)]"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={!path.trim()}
-              className="rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-50"
-            >
-              Import
-            </button>
-          </div>
+            {error && <p role="alert" className="form-error mb-4">{error}</p>}
+            <div className="modal-footer">
+              <button type="button" onClick={onClose} className="secondary-button">
+                Cancel
+              </button>
+              <button type="submit" disabled={!path.trim()} className="primary-button">
+                {busy ? 'Importing…' : 'Import skill'}
+              </button>
+            </div>
+          </fieldset>
         </form>
       </div>
-    </div>
+    </Modal>
   )
 }

@@ -1,19 +1,14 @@
+import { useState } from 'react'
+import { Unlink } from 'lucide-react'
+import { AppIcon } from './AppIcon'
 import { SkillCard } from './SkillCard'
 import type { SkillInfo } from '../lib/types'
 
-const APP_COLORS: Record<string, string> = {
-  gemini: 'bg-blue-400/50',
-  cursor: 'bg-violet-400/50',
-  claude: 'bg-orange-400/50',
-  codex: 'bg-cyan-400/50',
-  copilot: 'bg-green-400/50',
-  openclaw: 'bg-pink-400/50',
-  unlinked: 'bg-gray-400/50'
-}
-
 interface SkillKanbanProps {
+  onInspect: (skill: string) => void
   skills: SkillInfo[]
   apps: string[]
+  appLabels?: Record<string, string>
   loading: boolean
   masterPath: string
   onLink: (skill: string) => void
@@ -30,8 +25,10 @@ interface KanbanPlacement {
 }
 
 export function SkillKanban({
+  onInspect,
   skills,
   apps,
+  appLabels = {},
   loading,
   masterPath,
   onLink,
@@ -41,6 +38,7 @@ export function SkillKanban({
   onActivate,
   onRevealPath
 }: SkillKanbanProps) {
+  const [limits, setLimits] = useState<Record<string, number>>({})
   const columns: Record<string, KanbanPlacement[]> = {}
   for (const app of apps) {
     columns[app] = []
@@ -66,16 +64,21 @@ export function SkillKanban({
 
   if (loading) {
     return (
-      <div className="flex gap-4 overflow-x-auto pb-4">
+      <div
+        className="flex min-w-0 gap-4 overflow-x-auto px-1 pb-4 pt-1"
+        role="region"
+        aria-label="Loading skill board"
+        aria-busy="true"
+      >
         {Array.from({ length: 4 }).map((_, i) => (
-          <div
-            key={i}
-            className="min-w-[300px] flex-shrink-0"
-          >
-            <div className="h-6 bg-[var(--secondary)] rounded-md w-20 mb-3" />
-            <div className="bg-[var(--secondary)]/30 border border-[var(--border)] rounded-xl p-3 space-y-3 animate-pulse">
-              <div className="h-28 bg-[var(--secondary)] rounded-lg" />
-              <div className="h-28 bg-[var(--secondary)] rounded-lg" />
+          <div key={i} className="w-[320px] min-w-[300px] shrink-0 animate-pulse" aria-hidden="true">
+            <div className="mb-3 flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-1 pb-3">
+              <span className="h-[26px] w-[26px] rounded-[7px] bg-[var(--secondary)]" />
+              <span className="h-4 w-24 rounded bg-[var(--secondary)]" />
+            </div>
+            <div className="space-y-3">
+              <div className="h-56 rounded-[var(--radius-panel)] border border-[var(--border-subtle)] bg-[var(--card)]" />
+              <div className="h-56 rounded-[var(--radius-panel)] border border-[var(--border-subtle)] bg-[var(--card)]" />
             </div>
           </div>
         ))}
@@ -84,43 +87,53 @@ export function SkillKanban({
   }
 
   return (
-    <div className="-mx-2 flex gap-3 overflow-x-auto px-2 pb-4">
+    <div
+      className="flex min-w-0 gap-4 overflow-x-auto px-1 pb-4 pt-1 focus-visible:outline-offset-[-3px]"
+      tabIndex={0}
+      role="region"
+      aria-label="Skills grouped by app"
+    >
       {allColumns.map((col) => {
         const placements = columns[col]
         const isUnlinked = col === 'unlinked'
         const count = placements.length
-        const colorClass = APP_COLORS[col] || 'bg-gray-400/50'
+        const label = isUnlinked ? 'Unlinked' : appLabels[col] || col
 
         return (
-          <div
-            key={col}
-            className="min-w-[300px] max-w-[320px] flex-shrink-0"
-          >
-            {/* Column header */}
-            <div className="flex items-center justify-between mb-3 px-1">
-              <div className="flex items-center gap-2">
-                <div className={`h-2 w-2 rounded-full ${colorClass}`} />
-                <h3 className="text-sm font-semibold capitalize text-[var(--foreground)]">
-                  {isUnlinked ? 'Unlinked' : col}
+          <section key={col} className="w-[320px] min-w-[300px] shrink-0" aria-label={`${label} skills`}>
+            <div className="mb-3 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-1 pb-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                {isUnlinked ? (
+                  <span
+                    className="app-icon-frame"
+                    style={{ width: 26, height: 26, color: 'var(--muted-foreground)' }}
+                    aria-hidden="true"
+                  >
+                    <Unlink size={18} />
+                  </span>
+                ) : <AppIcon appId={col} label={label} size={18} />}
+                <h3 className="min-w-0 truncate text-sm font-semibold capitalize text-[var(--foreground)]" title={label}>
+                  {label}
                 </h3>
               </div>
-              <span className="text-[11px] font-medium bg-[var(--secondary)] text-[var(--muted-foreground)] px-2 py-0.5 rounded-md border border-[var(--border)]">
-                {count}
+              <span className="shrink-0 text-xs tabular-nums text-[var(--muted-foreground)]">
+                {count}<span className="sr-only"> skills</span>
               </span>
             </div>
 
-            {/* Column content */}
-            <div className="min-h-[250px] space-y-3 rounded-lg border border-[var(--border)] bg-[var(--secondary)]/20 p-3">
+            <div className="min-h-[250px] space-y-3">
               {placements.length === 0 ? (
-                <div className="text-center py-12 text-xs text-[var(--muted-foreground)]">
+                <div className="px-4 py-12 text-center text-[13px] leading-5 text-[var(--muted-foreground)]">
                   No skills
                 </div>
               ) : (
-                placements.map(({ skill, scopedApp }) => (
+                placements.slice(0, limits[col] || 30).map(({ skill, scopedApp }) => (
                   <SkillCard
                     key={`${col}:${skill.name}`}
+                    onInspect={onInspect}
                     skill={skill}
                     apps={apps}
+                    appLabels={appLabels}
                     masterPath={masterPath}
                     compact
                     scopedApp={scopedApp}
@@ -133,8 +146,17 @@ export function SkillKanban({
                   />
                 ))
               )}
+              {placements.length > (limits[col] || 30) && (
+                <button
+                  type="button"
+                  className="secondary-button w-full"
+                  onClick={() => setLimits((current) => ({ ...current, [col]: (current[col] || 30) + 30 }))}
+                >
+                  Show more skills
+                </button>
+              )}
             </div>
-          </div>
+          </section>
         )
       })}
     </div>

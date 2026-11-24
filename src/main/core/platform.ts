@@ -68,7 +68,7 @@ export function ensureDir(dirPath: string): void {
 }
 
 export function moveItem(src: string, dest: string): void {
-  fs.moveSync(src, dest, { overwrite: true })
+  fs.moveSync(src, dest, { overwrite: false })
 }
 
 export function getBaseName(p: string): string {

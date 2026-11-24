@@ -1,5 +1,7 @@
+import { Modal } from './Modal'
 import { AlertTriangle, FolderPlus, Import, X } from 'lucide-react'
 import type { HubSetupStatus } from '../lib/types'
+import { SkillConnectionArtwork } from './AppIcon'
 
 interface HubSetupModalProps {
   open: boolean
@@ -27,68 +29,83 @@ export function HubSetupModal({
     : status.canCreate
       ? 'Create your shared skill hub'
       : 'Shared hub status'
+  const showArtwork = status.canCreate && !status.hubHasSkills
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[var(--modal-overlay)] px-4 backdrop-blur-md"
-      onClick={(event) => event.target === event.currentTarget && !busy && onClose()}
-    >
-      <div className="w-full max-w-2xl rounded-xl border border-[var(--border)] bg-[var(--modal-surface)] p-5 shadow-[0_24px_80px_rgba(15,23,42,0.18)]">
-        <div className="mb-6 flex items-start justify-between gap-4">
-          <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--primary)]">
-              Hub setup
-            </p>
-            <h2 className="text-xl font-semibold tracking-tight text-[var(--foreground)]">
+    <Modal open={open} title={title} busy={busy} onClose={onClose}>
+      <div className="modal-content">
+        <div className="modal-header">
+          <div className="min-w-0">
+            <span className="status-text status-muted mb-3">
+              {status.hubExists ? 'Existing folder' : 'New location'}
+            </span>
+            <h2
+              tabIndex={-1}
+              data-modal-autofocus="true"
+              className="modal-title outline-none"
+            >
               {title}
             </h2>
-            <p className="mt-2 text-sm text-[var(--muted-foreground)]">
-              AllSkills stores shared skills in a central hub before linking them into each app.
+            <p className="modal-description">
+              AllSkills keeps shared skills in one place and links them to your apps.
             </p>
           </div>
           <button
+            type="button"
+            aria-label="Close hub setup"
             onClick={onClose}
             disabled={busy}
-            className="rounded-lg border border-[var(--border)] p-2 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)] disabled:opacity-50"
+            className="icon-button text-[var(--muted-foreground)]"
           >
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 
+        {showArtwork ? (
+          <div className="mb-6 rounded-[var(--radius-panel)] border border-[var(--border-subtle)] bg-[var(--modal-section)] px-4 py-5">
+            <SkillConnectionArtwork />
+          </div>
+        ) : null}
+
         <div className="space-y-4">
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--secondary)]/35 p-4">
+          <section className="settings-panel">
             <div className="flex items-start gap-3">
-              <FolderPlus className="mt-0.5 text-[var(--primary)]" size={18} />
-              <div>
-                <h3 className="text-base font-semibold text-[var(--foreground)]">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--selected)] text-[var(--primary)]">
+                <FolderPlus size={18} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-[var(--foreground)]">
                   Shared hub location
                 </h3>
-                <p className="mt-1 break-all text-sm text-[var(--muted-foreground)]">
-                  {status.hubPath}
+                <p className="mt-1 text-xs leading-5 text-[var(--muted-foreground)]">
+                  One folder for the skills you share across apps.
                 </p>
               </div>
             </div>
-          </div>
+            <code className="mt-4 block select-text break-all rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--modal-panel)] px-3 py-2.5 font-mono text-xs leading-6 text-[var(--foreground)]">
+              {status.hubPath}
+            </code>
+          </section>
 
           {status.canMigrateLegacy ? (
-            <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-4">
+            <section className="settings-panel settings-panel-warning">
               <div className="flex items-start gap-3">
-                <AlertTriangle className="mt-0.5 text-amber-400" size={18} />
-                <div>
-                  <h3 className="text-base font-semibold text-[var(--foreground)]">
-                    Legacy skills found
+                <AlertTriangle className="mt-0.5 shrink-0 text-[var(--warning)]" size={18} aria-hidden="true" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                    Bring your existing skills along
                   </h3>
-                  <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-                    A legacy skills directory was found at `~/.agents/skills`. You can migrate it into AllSkills now or create a fresh hub and handle migration later.
+                  <p className="mt-2 text-sm leading-6 text-[var(--muted-foreground)]">
+                    A legacy skill folder was found at <code className="break-all font-mono text-xs text-[var(--foreground)]">~/.agents/skills</code>. Migrate it into your hub now, or create an empty hub and migrate later.
                   </p>
                 </div>
               </div>
-            </div>
+            </section>
           ) : null}
 
           {!status.canMigrateLegacy && !status.canCreate ? (
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--background)]/60 p-4">
-              <p className="text-sm text-[var(--muted-foreground)]">
+            <div className="settings-panel">
+              <p className="text-sm leading-6 text-[var(--muted-foreground)]">
                 {status.hubHasSkills
                   ? `This hub is already initialized with ${status.skillCount} managed skill${status.skillCount === 1 ? '' : 's'}.`
                   : 'This hub already exists. You can keep using it as-is or choose a different location from Settings.'}
@@ -97,36 +114,45 @@ export function HubSetupModal({
           ) : null}
         </div>
 
-        <div className="mt-6 flex flex-col-reverse gap-2 border-t border-[var(--border)] pt-4 sm:flex-row sm:flex-wrap sm:justify-end">
+        <div className="modal-footer">
+          <p role="status" className="mr-auto min-w-0 text-xs leading-5 text-[var(--muted-foreground)]">
+            {busy ? 'Working on your hub…' : 'You can change the hub location in Settings.'}
+          </p>
           <button
             type="button"
             onClick={onDismiss}
             disabled={busy}
-            className="rounded-lg border border-[var(--border)] px-4 py-2.5 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--secondary)] disabled:opacity-50"
+            className="quiet-button"
           >
-            Not now
+            {status.canCreate || status.canMigrateLegacy ? 'Not now' : 'Done'}
           </button>
-          <button
-            type="button"
-            onClick={onCreate}
-            disabled={busy || !status.canCreate}
-            className="rounded-lg border border-[var(--border)] px-4 py-2.5 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--secondary)] disabled:opacity-50"
-          >
-            {busy ? 'Working…' : status.hubExists ? 'Initialize current hub' : 'Create empty hub'}
-          </button>
+          {status.canCreate ? (
+            <button
+              type="button"
+              onClick={onCreate}
+              disabled={busy}
+              className={status.canMigrateLegacy ? 'secondary-button' : 'primary-button'}
+            >
+              {busy ? 'Working…' : status.hubExists ? 'Initialize current hub' : 'Create empty hub'}
+            </button>
+          ) : null}
           {status.canMigrateLegacy ? (
             <button
               type="button"
               onClick={onCreateAndMigrate}
               disabled={busy}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-50"
+              className="primary-button"
             >
-              <Import size={16} />
-              {busy ? 'Migrating…' : 'Create and migrate'}
+              {busy ? (
+                <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none" />
+              ) : (
+                <Import size={16} aria-hidden="true" />
+              )}
+              {busy ? 'Working…' : 'Create and migrate'}
             </button>
           ) : null}
         </div>
       </div>
-    </div>
+    </Modal>
   )
 }

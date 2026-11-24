@@ -1,24 +1,22 @@
 import type { ReactNode } from 'react'
 import {
-  Columns3,
   Copy,
   Download,
   FolderOpen,
-  LayoutGrid,
   Loader2,
   Plus,
   RefreshCw,
   Settings,
   Wrench
 } from 'lucide-react'
-import type { ViewMode } from '../App'
 import allSkillsLogo from '../assets/allskills-logo.png'
+import allSkillsLogoLight from '../assets/allskills-logo-light.png'
+import type { AppIconTheme } from '../lib/types'
 
 interface LayoutProps {
   children: ReactNode
   masterPath: string
-  viewMode: ViewMode
-  onViewModeChange: (mode: ViewMode) => void
+  appIconTheme: AppIconTheme
   onSync: () => void
   onFix: () => void
   onImportAll: () => void
@@ -28,13 +26,14 @@ interface LayoutProps {
   onCopyHubPath: () => void
   busyAction: string | null
   refreshing?: boolean
+  lastUpdated: Date | null
+  preview: boolean
 }
 
 export function Layout({
   children,
   masterPath,
-  viewMode,
-  onViewModeChange,
+  appIconTheme,
   onSync,
   onFix,
   onImportAll,
@@ -43,151 +42,133 @@ export function Layout({
   onRevealHubPath,
   onCopyHubPath,
   busyAction,
+  lastUpdated,
+  preview,
   refreshing = false
 }: LayoutProps) {
-  const actionButton =
-    'inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--secondary)] px-3 text-sm font-medium text-[var(--foreground)] transition-colors hover:border-[var(--border-hover)] hover:bg-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60'
-  const iconButton =
-    'inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--secondary)] text-[var(--muted-foreground)] transition-colors hover:border-[var(--border-hover)] hover:bg-[var(--accent)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-60'
-
+  const headerIconStyle = { width: 'var(--control-height)', padding: 0 }
+  const pathIconStyle = { width: 24, height: 24 }
   const renderActionIcon = (action: string, fallback: ReactNode) =>
-    busyAction === action ? <Loader2 size={15} className="animate-spin" /> : fallback
+    busyAction === action ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : fallback
 
   return (
     <div className="relative min-h-screen">
-      <header className="drag-region sticky top-0 z-50 border-b border-[var(--border)] bg-[var(--background)]/90 backdrop-blur-md">
+      <header className="drag-region sticky top-0 z-[var(--z-navigation)] border-b border-[var(--border-subtle)] bg-[var(--background)]">
         <div
-          className="mx-auto flex max-w-[1440px] flex-col gap-3 px-4 pb-3 pt-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between lg:px-6"
+          className="mx-auto flex max-w-[1600px] flex-col gap-3 px-3 pb-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-6"
           style={{ paddingTop: 'calc(0.75rem + var(--window-top-offset))' }}
         >
           <div className="no-drag flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/30 bg-white/80 shadow-sm">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--card)]">
               <img
-                src={allSkillsLogo}
+                src={appIconTheme === 'light' ? allSkillsLogoLight : allSkillsLogo}
                 alt="AllSkills logo"
                 className="h-full w-full object-cover"
               />
             </div>
-
             <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-2">
-                <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--foreground)]">
-                  AllSkills
-                </h1>
-                <span className="rounded-md border border-[var(--border)] bg-[var(--secondary)] px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                  Hub
-                </span>
-              </div>
-              <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
-                <span className="block truncate font-mono text-xs text-[var(--muted-foreground)]">
+              <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--foreground)]">
+                AllSkills
+              </h1>
+              <div className="mt-0.5 flex min-w-0 items-center gap-1">
+                <span className="block truncate font-mono text-xs text-[var(--muted-foreground)]" title={masterPath}>
                   {masterPath || 'Loading hub path...'}
                 </span>
                 {refreshing ? (
                   <Loader2
                     size={12}
-                    className="shrink-0 animate-spin text-[var(--muted-foreground)]"
+                    className="ml-1 shrink-0 animate-spin text-[var(--muted-foreground)]"
                     aria-label="Refreshing"
                   />
                 ) : null}
                 <button
+                  type="button"
                   onClick={onRevealHubPath}
-                  className="text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)] disabled:opacity-50"
+                  className="icon-button text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                  style={pathIconStyle}
                   title="Reveal hub folder"
                   aria-label="Reveal hub folder"
                   disabled={!masterPath}
                 >
-                  <FolderOpen size={13} />
+                  <FolderOpen size={14} aria-hidden="true" />
                 </button>
                 <button
+                  type="button"
                   onClick={onCopyHubPath}
-                  className="text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)] disabled:opacity-50"
+                  className="icon-button text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                  style={pathIconStyle}
                   title="Copy hub path"
                   aria-label="Copy hub path"
                   disabled={!masterPath}
                 >
-                  <Copy size={13} />
+                  <Copy size={14} aria-hidden="true" />
                 </button>
               </div>
             </div>
           </div>
 
-          <div className="no-drag flex flex-wrap items-center gap-2 lg:justify-end">
-            <div className="flex shrink-0 items-center rounded-lg border border-[var(--border)] bg-[var(--secondary)] p-1">
-              <button
-                onClick={() => onViewModeChange('grid')}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
-                  viewMode === 'grid'
-                    ? 'bg-[var(--background)] text-[var(--foreground)] shadow-sm'
-                    : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-                }`}
-                title="List view"
-              >
-                <LayoutGrid size={15} />
-                List
-              </button>
-              <button
-                onClick={() => onViewModeChange('kanban')}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
-                  viewMode === 'kanban'
-                    ? 'bg-[var(--background)] text-[var(--foreground)] shadow-sm'
-                    : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
-                }`}
-                title="Board view"
-              >
-                <Columns3 size={15} />
-                Board
-              </button>
-            </div>
-
+          <div className="no-drag flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">
             <button
+              type="button"
               onClick={onSync}
               disabled={Boolean(busyAction)}
-              className={iconButton}
-              title="Sync"
-              aria-label="Sync"
+              className="secondary-button"
+              style={headerIconStyle}
+              title={lastUpdated ? `Check links. Last updated ${lastUpdated.toLocaleTimeString()}` : 'Check links'}
+              aria-label="Check links"
             >
-              {renderActionIcon('sync', <RefreshCw size={16} />)}
+              {renderActionIcon('sync', <RefreshCw size={16} aria-hidden="true" />)}
             </button>
             <button
+              type="button"
               onClick={onFix}
               disabled={Boolean(busyAction)}
-              className={actionButton}
+              className="secondary-button"
               title="Repair broken links"
             >
-              {renderActionIcon('fix', <Wrench size={15} />)}
+              {renderActionIcon('fix', <Wrench size={16} aria-hidden="true" />)}
               Repair
             </button>
             <button
+              type="button"
               onClick={onImportAll}
               disabled={Boolean(busyAction)}
-              className={actionButton}
+              className="secondary-button"
               title="Import unmanaged skills from all apps"
             >
-              {renderActionIcon('importAll', <Download size={15} />)}
+              {renderActionIcon('importAll', <Download size={16} aria-hidden="true" />)}
               Import unmanaged
             </button>
             <button
+              type="button"
               onClick={onOpenSettings}
               disabled={Boolean(busyAction)}
-              className={iconButton}
+              className="secondary-button"
+              style={headerIconStyle}
               title="Settings"
               aria-label="Settings"
             >
-              <Settings size={16} />
+              <Settings size={16} aria-hidden="true" />
             </button>
             <button
+              type="button"
               onClick={onImport}
               disabled={Boolean(busyAction)}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-3.5 text-sm font-medium text-[var(--primary-foreground)] shadow-sm transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+              className="primary-button"
             >
-              {renderActionIcon('import', <Plus size={16} />)}
-              Import…
+              {renderActionIcon('import', <Plus size={16} aria-hidden="true" />)}
+              Import skill
             </button>
           </div>
         </div>
       </header>
 
-      <main className="relative mx-auto max-w-[1440px] space-y-4 px-4 py-4 sm:px-5 sm:py-5 lg:px-6">
+      {preview && (
+        <p className="border-b border-[var(--border-subtle)] bg-[var(--surface-toolbar)] px-4 py-2 text-center text-xs leading-5 text-[var(--muted-foreground)]">
+          Browser preview · Sample skills · File operations are available in the desktop app
+        </p>
+      )}
+      <main className="relative mx-auto max-w-[1600px] space-y-4 px-3 py-5 sm:px-6">
         {children}
       </main>
     </div>

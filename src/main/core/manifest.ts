@@ -1,6 +1,8 @@
 import * as fs from 'fs-extra'
 import * as path from 'path'
 import { getMasterPath } from './config'
+import { randomUUID } from 'crypto'
+import { managedPath, validateName } from './safety'
 
 const MANIFEST_VERSION = 1
 
@@ -9,6 +11,7 @@ export interface SkillEntry {
   path: string
   links: Record<string, string>
   inactive?: Record<string, string>
+  sourceLinks?: string[]
 }
 
 export interface Manifest {
@@ -20,26 +23,76 @@ function manifestPath(): string {
   return path.join(getMasterPath(), 'manifest.json')
 }
 
-export function loadManifest(): Manifest {
-  const mp = manifestPath()
-  try {
-    if (fs.existsSync(mp)) {
-      return fs.readJsonSync(mp) as Manifest
-    }
-  } catch {
-    // corrupt manifest, return empty
-  }
-  return { version: MANIFEST_VERSION, skills: {} }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-export function saveManifest(data: Manifest): void {
-  const mp = manifestPath()
-  fs.ensureDirSync(path.dirname(mp))
-  // Atomic write: write to temp file then rename
-  const tmpPath = mp + '.tmp'
-  fs.writeJsonSync(tmpPath, data, { spaces: 2 })
-  fs.renameSync(tmpPath, mp)
+export function validateManifest(value: unknown): asserts value is Manifest {
+  if (!isRecord(value) || value.version !== MANIFEST_VERSION || !isRecord(value.skills)) {
+    throw new Error('Unsupported or invalid manifest format. Expected version 1 and a skills object.')
+  }
+  const sources = new Set<string>()
+  const activeLinks = new Set<string>()
+  for (const [name, entry] of Object.entries(value.skills)) {
+    validateName(name)
+    if (!isRecord(entry) || !['file', 'directory'].includes(String(entry.type)) || typeof entry.path !== 'string') {
+      throw new Error(`Invalid manifest entry for '${name}'.`)
+    }
+    const source = managedPath('/', entry.path)
+    if (sources.has(source)) throw new Error(`Multiple skills reference the same source: '${entry.path}'.`)
+    sources.add(source)
+    if (entry.sourceLinks !== undefined && (!Array.isArray(entry.sourceLinks) || entry.sourceLinks.some((link) => typeof link !== 'string' || !path.isAbsolute(link) || link.includes('\0')))) {
+      throw new Error(`Invalid original source links for '${name}'.`)
+    }
+    for (const links of [entry.links, entry.inactive ?? {}]) {
+      if (!isRecord(links)) throw new Error(`Invalid links for '${name}'.`)
+      for (const [app, link] of Object.entries(links)) {
+        validateName(app, 'App identifier')
+        if (typeof link !== 'string' || !path.isAbsolute(link) || link.includes('\0')) {
+          throw new Error(`Invalid link path for '${name}' in '${app}'.`)
+        }
+      }
+    }
+    for (const link of [...Object.values(entry.links as Record<string, string>), ...(entry.sourceLinks as string[] ?? [])]) {
+      const normalized = path.normalize(link)
+      if (activeLinks.has(normalized)) throw new Error(`Multiple active connections reference '${link}'.`)
+      activeLinks.add(normalized)
+    }
+  }
 }
+
+export function loadManifestFile(mp: string): Manifest {
+  if (!fs.existsSync(mp)) return { version: MANIFEST_VERSION, skills: {} }
+  try {
+    const data: unknown = fs.readJsonSync(mp)
+    validateManifest(data)
+    return data
+  } catch (error) {
+    throw new Error(`Cannot read ${mp}: ${error instanceof Error ? error.message : String(error)} Your manifest has been preserved. Restore a valid copy from manifest.json.bak if needed.`)
+  }
+}
+
+export function loadManifest(): Manifest { return loadManifestFile(manifestPath()) }
+
+export function saveManifestFile(mp: string, data: Manifest): void {
+  validateManifest(data)
+  fs.ensureDirSync(path.dirname(mp))
+  const tmpPath = `${mp}.${randomUUID()}.tmp`
+  try {
+    if (fs.existsSync(mp)) {
+      loadManifestFile(mp) // Never overwrite a corrupt manifest or its last good backup.
+      fs.copyFileSync(mp, mp + '.bak')
+    }
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+    const fd = fs.openSync(tmpPath, 'r')
+    try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+    fs.renameSync(tmpPath, mp)
+  } finally {
+    if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath)
+  }
+}
+
+export function saveManifest(data: Manifest): void { saveManifestFile(manifestPath(), data) }
 
 export function addSkill(
   manifest: Manifest,
@@ -68,6 +121,7 @@ export function addLink(
     throw new Error(`Skill '${skillName}' not found in manifest`)
   }
   manifest.skills[skillName].links[app] = linkPath
+  if (manifest.skills[skillName].inactive) delete manifest.skills[skillName].inactive![app]
   return manifest
 }
 

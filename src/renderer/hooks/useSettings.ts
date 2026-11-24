@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type {
+  AppDefinition,
   AppSettings,
   AppSettingsPatch,
   HubSetupResult,
@@ -11,13 +12,33 @@ const isElectron = typeof window !== 'undefined' && !!window.skillManager
 const PREVIEW_SETTINGS_KEY = 'allskills.preview.settings'
 const PREVIEW_HUB_SETUP_KEY = 'allskills.preview.hubSetup'
 
+const previewAppCatalog: AppDefinition[] = [
+  { id: 'gemini', label: 'Antigravity', primary: '~/.gemini/config/skills', paths: ['~/.gemini/config/skills', '~/.gemini/antigravity/skills', '~/.gemini/skills'], source: 'built-in', discoveryRoots: [
+    { path: '~/.gemini/config/plugins', source: 'plugin' },
+    { path: '~/.gemini/antigravity/builtin/skills', source: 'built-in' },
+    { path: '~/.gemini/antigravity-cli/skills', source: 'cli' },
+    { path: '~/.gemini/antigravity-cli/plugins', source: 'plugin' }
+  ] },
+  { id: 'cursor', label: 'Cursor', primary: '~/.cursor/skills-cursor', paths: ['~/.cursor/skills-cursor'], source: 'built-in' },
+  { id: 'claude', label: 'Claude', primary: '~/.claude/skills', paths: ['~/.claude/skills'], source: 'built-in' },
+  { id: 'codex', label: 'Codex', primary: '~/.codex/skills', paths: ['~/.codex/skills'], source: 'built-in' },
+  { id: 'copilot', label: 'Copilot', primary: '~/.copilot/skills', paths: ['~/.copilot/skills'], source: 'built-in' },
+  { id: 'openclaw', label: 'OpenClaw', primary: '~/.openclaw/skills', paths: ['~/.openclaw/skills'], source: 'built-in' },
+  { id: 'opencode', label: 'OpenCode', primary: '~/.config/opencode/skills', paths: ['~/.config/opencode/skills'], source: 'built-in' },
+  { id: 'hermes', label: 'Hermes', primary: '~/.hermes/skills', paths: ['~/.hermes/skills'], source: 'built-in' }
+]
+
 const defaultSettings: AppSettings = {
   theme: 'dark',
+  appIconTheme: 'dark',
   defaultViewMode: 'grid',
   autoRefresh: true,
   confirmDestructiveActions: true,
   hubPath: '~/.allskills',
-  hubPathSource: 'default'
+  hubPathSource: 'default',
+  hiddenAppIds: [],
+  customApps: [],
+  appCatalog: previewAppCatalog
 }
 
 const defaultHubSetupStatus: HubSetupStatus = {
@@ -41,9 +62,12 @@ function loadPreviewSettings(): AppSettings {
       return defaultSettings
     }
 
+    const stored = JSON.parse(raw) as Partial<AppSettings>
     return {
       ...defaultSettings,
-      ...(JSON.parse(raw) as Partial<AppSettings>)
+      ...stored,
+      // Refresh built-in labels/paths after an app update, preserving custom apps.
+      appCatalog: [...previewAppCatalog, ...(stored.appCatalog || []).filter((app) => app.source === 'custom')]
     }
   } catch {
     return defaultSettings
@@ -71,10 +95,12 @@ export function useSettings() {
   const [hubSetupStatus, setHubSetupStatus] =
     useState<HubSetupStatus>(defaultHubSetupStatus)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     try {
       setLoading(true)
+      setError(null)
 
       if (!isElectron) {
         setSettings(loadPreviewSettings())
@@ -87,6 +113,8 @@ export function useSettings() {
         window.skillManager.getHubSetupStatus()
       ])
 
+      if (!settingsResult.ok || !hubSetupResult.ok) throw new Error(settingsResult.error || hubSetupResult.error || 'Unable to load settings')
+
       if (settingsResult.ok && settingsResult.data) {
         setSettings(settingsResult.data)
       }
@@ -94,6 +122,8 @@ export function useSettings() {
       if (hubSetupResult.ok && hubSetupResult.data) {
         setHubSetupStatus(hubSetupResult.data)
       }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to load settings')
     } finally {
       setLoading(false)
     }
@@ -106,7 +136,20 @@ export function useSettings() {
   const saveSettings = useCallback(
     async (patch: AppSettingsPatch): Promise<IpcResult<AppSettings>> => {
       if (!isElectron) {
-        const nextSettings = { ...settings, ...patch }
+        const customApps = patch.customApps ?? settings.customApps
+        const customCatalog: AppDefinition[] = customApps.map((app) => ({
+          id: app.id,
+          label: app.label,
+          primary: app.path,
+          paths: [app.path],
+          source: 'custom'
+        }))
+        const nextSettings = {
+          ...settings,
+          ...patch,
+          customApps,
+          appCatalog: [...previewAppCatalog, ...customCatalog]
+        }
         window.localStorage.setItem(
           PREVIEW_SETTINGS_KEY,
           JSON.stringify(nextSettings)
@@ -208,6 +251,7 @@ export function useSettings() {
     settings,
     hubSetupStatus,
     loading,
+    error,
     refresh,
     saveSettings,
     browseHubDirectory,

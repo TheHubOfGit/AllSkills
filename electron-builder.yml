@@ -5,6 +5,11 @@ directories:
   output: dist
 files:
   - out
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+  - from: build/icon-light.png
+    to: icon-light.png
 mac:
   icon: build/icon.icns
   target:

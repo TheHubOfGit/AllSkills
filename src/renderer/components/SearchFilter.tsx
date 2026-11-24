@@ -1,11 +1,14 @@
-import { Search, X } from 'lucide-react'
+import { Columns3, List, Search, X } from 'lucide-react'
+import type { SortOrder } from '../lib/skill-filters'
+import type { ViewMode } from '../App'
 
 interface SearchFilterProps {
+  sortOrder: SortOrder
+  onSortChange: (sort: SortOrder) => void
   searchQuery: string
   onSearchChange: (query: string) => void
-  filterApp: string | null
-  onFilterAppChange: (app: string | null) => void
-  apps: string[]
+  viewMode: ViewMode
+  onViewModeChange: (mode: ViewMode) => void
   resultCount: number
   totalCount: number
   hasActiveFilters: boolean
@@ -13,82 +16,89 @@ interface SearchFilterProps {
 }
 
 export function SearchFilter({
+  sortOrder,
+  onSortChange,
   searchQuery,
   onSearchChange,
-  filterApp,
-  onFilterAppChange,
-  apps,
+  viewMode,
+  onViewModeChange,
   resultCount,
   totalCount,
   hasActiveFilters,
   onClearFilters
 }: SearchFilterProps) {
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-3">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <div className="relative min-w-[220px] flex-1">
-          <Search
-            size={15}
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]"
-          />
-          <input
-            type="text"
-            placeholder="Search skills, descriptions, paths, or apps"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            aria-label="Search skills"
-            className="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--input)] pl-10 pr-9 text-sm text-[var(--foreground)] outline-none transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]/20"
-          />
-          {searchQuery ? (
-            <button
-              onClick={() => onSearchChange('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
-              title="Clear search"
-              aria-label="Clear search"
-            >
-              <X size={14} />
-            </button>
-          ) : null}
-        </div>
-
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <section className="library-toolbar" aria-label="Library search and display">
+      <div className="library-search">
+        <Search
+          size={16}
+          aria-hidden="true"
+          className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]"
+        />
+        <input
+          id="skill-search"
+          type="search"
+          aria-keyshortcuts="Meta+K Control+K"
+          placeholder="Search skills… (⌘/Ctrl K)"
+          value={searchQuery}
+          onChange={(event) => onSearchChange(event.target.value)}
+          aria-label="Search skills"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') onSearchChange('')
+          }}
+          className="form-control search-field"
+        />
+        {searchQuery ? (
           <button
-            onClick={() => onFilterAppChange(null)}
-            className={`h-8 rounded-lg border px-3 text-xs font-medium transition-colors ${
-              filterApp === null
-                ? 'border-[var(--primary)]/35 bg-[var(--primary)]/10 text-[var(--primary)]'
-                : 'border-[var(--border)] bg-[var(--secondary)] text-[var(--muted-foreground)] hover:border-[var(--border-hover)] hover:text-[var(--foreground)]'
-            }`}
+            type="button"
+            onClick={() => onSearchChange('')}
+            className="icon-button absolute right-1 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+            title="Clear search"
+            aria-label="Clear search"
           >
-            All apps
+            <X size={14} aria-hidden="true" />
           </button>
-          {apps.map((app) => (
-            <button
-              key={app}
-              onClick={() => onFilterAppChange(filterApp === app ? null : app)}
-              className={`h-8 rounded-lg border px-3 text-xs font-medium capitalize transition-colors ${
-                filterApp === app
-                  ? 'border-[var(--primary)]/35 bg-[var(--primary)]/10 text-[var(--primary)]'
-                  : 'border-[var(--border)] bg-[var(--secondary)] text-[var(--muted-foreground)] hover:border-[var(--border-hover)] hover:text-[var(--foreground)]'
-              }`}
-            >
-              {app}
-            </button>
-          ))}
-        </div>
+        ) : null}
       </div>
 
-      <div className="flex flex-col gap-2 text-xs text-[var(--muted-foreground)] sm:flex-row sm:items-center sm:justify-between">
-        <span>
-          Showing <span className="font-medium text-[var(--foreground)]">{resultCount}</span> of{' '}
-          <span className="font-medium text-[var(--foreground)]">{totalCount}</span> skills
+      <select
+        aria-label="Sort skills"
+        value={sortOrder}
+        onChange={(event) => onSortChange(event.target.value as SortOrder)}
+        className="form-control toolbar-sort"
+      >
+        <option value="name">Name A–Z</option>
+        <option value="name-desc">Name Z–A</option>
+        <option value="connections">Most connections</option>
+        <option value="attention">Needs attention</option>
+      </select>
+
+      <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--muted-foreground)]">
+        <span role="status" aria-live="polite" className="hidden whitespace-nowrap xl:inline">
+          Showing <span className="font-medium tabular-nums text-[var(--foreground)]">{resultCount}</span> of{' '}
+          <span className="font-medium tabular-nums text-[var(--foreground)]">{totalCount}</span> skills
         </span>
-        {hasActiveFilters ? (
+        <div className="view-switch" role="group" aria-label="Library view">
           <button
-            onClick={onClearFilters}
-            className="inline-flex items-center gap-1.5 self-start rounded-md px-2 py-1 font-medium text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/10 sm:self-auto"
+            type="button"
+            onClick={() => onViewModeChange('grid')}
+            aria-pressed={viewMode === 'grid'}
           >
-            <X size={13} />
+            <List size={14} aria-hidden="true" />
+            List
+          </button>
+          <button
+            type="button"
+            onClick={() => onViewModeChange('kanban')}
+            aria-pressed={viewMode === 'kanban'}
+          >
+            <Columns3 size={14} aria-hidden="true" />
+            Board
+          </button>
+        </div>
+        {hasActiveFilters ? (
+          <button type="button" onClick={onClearFilters} className="quiet-button">
+            <X size={14} aria-hidden="true" />
             Clear filters
           </button>
         ) : null}

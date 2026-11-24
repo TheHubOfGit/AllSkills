@@ -1,8 +1,12 @@
 import * as path from 'path'
+import { randomUUID } from 'crypto'
+import * as os from 'os'
+import { FileTransaction, canonicalPath, linkLocation, linkPointsTo, managedPath, uniqueLinkPaths, validateName } from './safety'
+import { discoverReadOnlySkills, isReadOnlySkillPath } from './discovery'
 import * as fs from 'fs-extra'
 import {
-  APP_REGISTRY,
   DEFAULT_HUB,
+  getAppIds,
   detectAppFromPath,
   getAppLinkPaths,
   getAppSkillDirs,
@@ -13,254 +17,96 @@ import {
   Manifest,
   addLink,
   addSkill,
-  activateLink,
   deactivateLink,
   loadManifest,
+  loadManifestFile,
+  saveManifestFile,
   removeLink,
   removeSkill,
-  renameSkill as manifestRenameSkill,
   saveManifest
 } from './manifest'
 import {
-  createSymlink,
   ensureDir,
   getBaseName,
   getStem,
   isDirectory,
   isSymlink,
-  moveItem,
   pathExists,
-  resolveSymlink,
-  safeRemove,
   listDir
 } from './platform'
 
-const MANIFEST_VERSION = 1
-
-function createOrReplaceSymlink(masterItem: string, linkPath: string): void {
-  ensureDir(path.dirname(linkPath))
-
-  if (isSymlink(linkPath)) {
-    if (resolveSymlink(linkPath) === fs.realpathSync(masterItem)) {
-      return
-    }
-    fs.unlinkSync(linkPath)
-  } else if (pathExists(linkPath)) {
-    safeRemove(linkPath)
+function appLinkPaths(app: string, linkName: string, savedPath?: string): string[] {
+  validateName(app, 'App identifier')
+  validateName(linkName, 'Link name')
+  if (!getAppIds().includes(app)) throw new Error(`Unknown app '${app}'. Check Settings before retrying.`)
+  const paths = getAppLinkPaths(app, linkName)
+  // Only operate on destinations belonging to this app's configured directories.
+  if (savedPath && !paths.some((candidate) => path.resolve(candidate) === path.resolve(savedPath))) {
+    throw new Error(`The saved link for '${app}' is outside its configured skill directories.`)
   }
-
-  createSymlink(masterItem, linkPath)
+  return uniqueLinkPaths(paths)
 }
 
-function createAppLinks(masterItem: string, app: string, linkName: string): string {
-  const linkPaths = getAppLinkPaths(app, linkName)
-
-  for (const linkPath of linkPaths) {
-    createOrReplaceSymlink(masterItem, linkPath)
-  }
-
-  return linkPaths[0]
-}
-
-function removeAppLinks(app: string, linkName: string): void {
-  for (const linkPath of getAppLinkPaths(app, linkName)) {
-    if (isSymlink(linkPath)) {
-      fs.unlinkSync(linkPath)
-    }
-  }
-}
-
-function loadManifestFromPath(manifestFile: string): Manifest {
-  try {
-    if (fs.existsSync(manifestFile)) {
-      return fs.readJsonSync(manifestFile) as Manifest
-    }
-  } catch {
-    // ignore corrupt legacy manifests and continue with a best-effort import
-  }
-  return { version: MANIFEST_VERSION, skills: {} }
-}
-
-function saveManifestToPath(manifestFile: string, manifest: Manifest): void {
-  ensureDir(path.dirname(manifestFile))
-  const tempPath = manifestFile + '.tmp'
-  fs.writeJsonSync(tempPath, manifest, { spaces: 2 })
-  fs.renameSync(tempPath, manifestFile)
-}
-
-function nextBackupPath(root: string, itemName: string): string {
-  const parsed = path.parse(itemName)
-  let candidate = path.join(root, itemName)
-  let counter = 1
-
-  while (pathExists(candidate)) {
-    candidate = path.join(root, `${parsed.name}-${counter}${parsed.ext}`)
-    counter += 1
-  }
-
-  return candidate
-}
-
-function mergeManifestEntries(target: Manifest, source: Manifest): Manifest {
-  for (const [skillName, legacyEntry] of Object.entries(source.skills)) {
-    const currentEntry = target.skills[skillName]
-    if (!currentEntry) {
-      target.skills[skillName] = legacyEntry
-      continue
-    }
-
-    for (const [app, linkPath] of Object.entries(legacyEntry.links || {})) {
-      if (!currentEntry.links[app]) {
-        currentEntry.links[app] = linkPath
-      }
-    }
-
-    const currentInactive = currentEntry.inactive || {}
-    const legacyInactive = legacyEntry.inactive || {}
-    for (const [app, linkPath] of Object.entries(legacyInactive)) {
-      if (!currentInactive[app]) {
-        currentInactive[app] = linkPath
-      }
-    }
-
-    if (Object.keys(currentInactive).length > 0) {
-      currentEntry.inactive = currentInactive
-    }
-  }
-
-  return target
-}
-
-function relinkManifestLinks(hubPath: string, manifest: Manifest): void {
-  for (const entry of Object.values(manifest.skills)) {
-    const masterItem = path.join(hubPath, entry.path.replace(/\/$/, ''))
-    if (!fs.existsSync(masterItem)) {
-      continue
-    }
-
-    for (const linkPath of Object.values(entry.links || {})) {
-      try {
-        if (isSymlink(linkPath)) {
-          fs.unlinkSync(linkPath)
-        } else if (pathExists(linkPath)) {
-          continue
-        }
-
-        ensureDir(path.dirname(linkPath))
-        createSymlink(masterItem, linkPath)
-      } catch {
-        // leave unrecoverable links for a later manual repair pass
-      }
-    }
-  }
-}
-
-function mergeHubContents(
-  sourceHub: string,
-  targetHub: string,
-  backupFolderName: string
-): void {
-  ensureDir(targetHub)
-
-  const backupRoot = path.join(targetHub, backupFolderName)
-  ensureDir(backupRoot)
-
-  const sourceManifestFile = path.join(sourceHub, 'manifest.json')
-  const targetManifestFile = path.join(targetHub, 'manifest.json')
-  const mergedManifest = mergeManifestEntries(
-    loadManifestFromPath(targetManifestFile),
-    loadManifestFromPath(sourceManifestFile)
-  )
-
-  for (const itemName of listDir(sourceHub)) {
-    if (itemName === 'manifest.json') {
-      continue
-    }
-
-    const sourceItem = path.join(sourceHub, itemName)
-    const targetItem = path.join(targetHub, itemName)
-
-    if (!pathExists(targetItem)) {
-      moveItem(sourceItem, targetItem)
-      continue
-    }
-
-    moveItem(sourceItem, nextBackupPath(backupRoot, itemName))
-  }
-
-  saveManifestToPath(targetManifestFile, mergedManifest)
-  relinkManifestLinks(targetHub, mergedManifest)
-}
+const loadManifestFromPath = loadManifestFile
+const saveManifestToPath = saveManifestFile
 
 function validateHubMove(currentHub: string, nextHub: string): void {
-  if (currentHub === nextHub) {
-    return
+  const source = canonicalPath(currentHub), destination = canonicalPath(nextHub)
+  if (source === destination) return
+  if (destination.startsWith(source + path.sep) || source.startsWith(destination + path.sep)) {
+    throw new Error('Hub directory cannot be moved into itself or one of its parent directories.')
   }
+  for (const app of getAppIds()) {
+    for (const dir of getAppSkillDirs(app)) {
+      const appDir = canonicalPath(dir)
+      if (destination === appDir || destination.startsWith(appDir + path.sep) || appDir.startsWith(destination + path.sep)) {
+        throw new Error('Choose a hub directory separate from app skill directories.')
+      }
+    }
+  }
+}
 
-  if (
-    nextHub.startsWith(currentHub + path.sep) ||
-    currentHub.startsWith(nextHub + path.sep)
-  ) {
-    throw new Error(
-      'Hub directory cannot be moved into itself or one of its parent directories.'
-    )
+function relocateHub(source: string, destination: string): string {
+  validateHubMove(source, destination)
+  if (canonicalPath(source) === canonicalPath(destination)) return source
+  const manifest = loadManifestFromPath(path.join(source, 'manifest.json'))
+  if (pathExists(destination) && (!isDirectory(destination) || listDir(destination).length > 0)) {
+    throw new Error('The destination is not empty. Choose an empty directory to keep existing skills and files safe.')
   }
+  const transaction = new FileTransaction()
+  return transaction.run(() => {
+    for (const entry of Object.values(manifest.skills)) {
+      const target = managedPath(source, entry.path)
+      for (const [app, saved] of Object.entries(entry.links)) {
+        for (const link of appLinkPaths(app, getBaseName(saved), saved)) transaction.removeLink(link, target)
+      }
+      for (const link of entry.sourceLinks || []) transaction.removeLink(link, target)
+    }
+    if (pathExists(destination)) fs.rmdirSync(destination) // Already verified empty.
+    if (pathExists(source)) transaction.move(source, destination)
+    else ensureDir(destination)
+    for (const entry of Object.values(manifest.skills)) {
+      const target = managedPath(destination, entry.path)
+      if (!fs.existsSync(target)) continue
+      for (const [app, saved] of Object.entries(entry.links)) {
+        for (const link of appLinkPaths(app, getBaseName(saved), saved)) transaction.link(target, link)
+      }
+      for (const link of entry.sourceLinks || []) transaction.link(target, link)
+    }
+    saveManifestToPath(path.join(destination, 'manifest.json'), manifest)
+    return destination
+  })
 }
 
 function migrateLegacyHubIfNeeded(): void {
   const hub = getMasterPath()
-
-  if (process.env['SKM_HUB'] || hub !== DEFAULT_HUB) {
-    return
-  }
-
-  if (!fs.existsSync(LEGACY_HUB) || hub === LEGACY_HUB) {
-    return
-  }
-
-  if (!fs.existsSync(hub)) {
-    fs.moveSync(LEGACY_HUB, hub, { overwrite: false })
-    relinkManifestLinks(hub, loadManifestFromPath(path.join(hub, 'manifest.json')))
-    return
-  }
-
-  mergeHubContents(LEGACY_HUB, hub, '.legacy-agents-backup')
-  fs.removeSync(LEGACY_HUB)
+  if (process.env['SKM_HUB'] || hub !== DEFAULT_HUB || !fs.existsSync(LEGACY_HUB) || hub === LEGACY_HUB) return
+  relocateHub(LEGACY_HUB, hub)
 }
 
 export function moveHubDirectory(targetPath: string): string {
-  const currentHub = path.resolve(getMasterPath())
-  const nextHub = path.resolve(targetPath)
-
-  validateHubMove(currentHub, nextHub)
-
-  if (currentHub === nextHub) {
-    ensureDir(nextHub)
-    saveManifestToPath(
-      path.join(nextHub, 'manifest.json'),
-      loadManifestFromPath(path.join(nextHub, 'manifest.json'))
-    )
-    return nextHub
-  }
-
-  if (!pathExists(currentHub)) {
-    ensureDir(nextHub)
-    saveManifestToPath(
-      path.join(nextHub, 'manifest.json'),
-      loadManifestFromPath(path.join(nextHub, 'manifest.json'))
-    )
-    return nextHub
-  }
-
-  if (!pathExists(nextHub)) {
-    fs.moveSync(currentHub, nextHub, { overwrite: false })
-    relinkManifestLinks(nextHub, loadManifestFromPath(path.join(nextHub, 'manifest.json')))
-    return nextHub
-  }
-
-  mergeHubContents(currentHub, nextHub, '.hub-migration-backup')
-  fs.removeSync(currentHub)
-  return nextHub
+  if (typeof targetPath !== 'string' || !targetPath.trim()) throw new Error('Choose a hub directory.')
+  return relocateHub(path.resolve(getMasterPath()), path.resolve(targetPath))
 }
 
 export function initHub(options?: { migrateLegacy?: boolean }): string {
@@ -274,260 +120,238 @@ export function initHub(options?: { migrateLegacy?: boolean }): string {
   return hub
 }
 
-export function importSkill(sourcePath: string, force: boolean = false): string {
-  const source = path.resolve(sourcePath)
-
-  if (isSymlink(source)) {
-    throw new Error(
-      `Source is already a symlink: ${source}\nIt may already be managed by skm.`
-    )
+export function importSkill(sourcePath: string, _force: boolean = false): string {
+  if (typeof sourcePath !== 'string' || !sourcePath.trim()) throw new Error('Choose a skill file or directory.')
+  const expanded = sourcePath.trim().replace(/^~(?=[/\\]|$)/, os.homedir())
+  const source = path.resolve(expanded)
+  if (isReadOnlySkillPath(source)) throw new Error('This skill is managed by Antigravity or one of its plugins. Copy it outside that installation before importing a separate version.')
+  const hub = path.resolve(getMasterPath())
+  const realSource = canonicalPath(source), realHub = canonicalPath(hub)
+  if (realSource === realHub || realSource.startsWith(realHub + path.sep) || realHub.startsWith(realSource + path.sep)) {
+    throw new Error('Choose a skill outside the shared hub, not the hub or its parent directory.')
   }
-
-  if (!pathExists(source)) {
-    throw new Error(`Source does not exist: ${source}`)
-  }
-
-  const app = detectAppFromPath(source)
-  const isDir = isDirectory(source)
-  const skillName = isDir ? getBaseName(source) : getStem(source).toLowerCase()
-  const hub = getMasterPath()
-
-  if (!fs.existsSync(hub)) {
-    throw new Error("Master repository not initialized. Run init first.")
-  }
-
-  const dest = path.join(hub, getBaseName(source))
-
-  if (pathExists(dest)) {
-    if (!force) {
-      throw new Error(`'${dest}' already exists in master repo.`)
-    }
-    safeRemove(dest)
-  }
-
-  moveItem(source, dest)
-
+  if (isSymlink(source)) throw new Error('This path is already a symlink. Choose the original skill file or directory.')
+  if (!pathExists(source)) throw new Error(`Source does not exist: ${source}`)
+  const stat = fs.statSync(source)
+  if (!stat.isDirectory() && !stat.isFile()) throw new Error('Only regular files and directories can be imported.')
+  if (!fs.existsSync(path.join(hub, 'manifest.json'))) throw new Error('Initialize your skill hub from Settings before importing.')
   const manifest = loadManifest()
-  const skillType = isDir ? 'directory' : 'file'
-  const relPath = isDir ? `${getBaseName(dest)}/` : getBaseName(dest)
-
-  if (!manifest.skills[skillName]) {
-    addSkill(manifest, skillName, skillType, relPath)
+  const isDir = stat.isDirectory()
+  const skillName = isDir ? getBaseName(source) : getStem(source).toLowerCase()
+  validateName(skillName)
+  validateName(getBaseName(source), 'File name')
+  const dest = path.join(hub, getBaseName(source))
+  if (manifest.skills[skillName] || pathExists(dest)) {
+    throw new Error(`A skill named '${skillName}' already exists in the hub. Rename the incoming skill before importing. Both copies have been preserved.`)
   }
-
-  if (app) {
-    const linkPath = createAppLinks(dest, app, getBaseName(source))
-    addLink(manifest, skillName, app, linkPath)
-  } else {
-    createSymlink(dest, source)
+  const app = detectAppFromPath(source)
+  if (app && !getAppSkillDirs(app).some((dir) => path.resolve(dir) === path.dirname(source))) {
+    throw new Error('Select a skill directly inside the app skill directory, not a nested resource.')
   }
-
-  saveManifest(manifest)
-  return skillName
+  const transaction = new FileTransaction()
+  return transaction.run(() => {
+    transaction.move(source, dest)
+    addSkill(manifest, skillName, isDir ? 'directory' : 'file', getBaseName(dest) + (isDir ? '/' : ''))
+    if (app) {
+      const paths = appLinkPaths(app, getBaseName(source))
+      for (const link of paths) transaction.link(dest, link)
+      addLink(manifest, skillName, app, paths[0])
+    } else {
+      transaction.link(dest, source)
+      manifest.skills[skillName].sourceLinks = [source]
+    }
+    saveManifest(manifest)
+    return skillName
+  })
 }
 
-export function importAll(appFilter?: string): string[] {
-  const hub = getMasterPath()
-  if (!fs.existsSync(hub)) {
-    throw new Error("Master repository not initialized. Run init first.")
-  }
+export interface BatchResult {
+  count: number
+  failures: Array<{ name: string; error: string }>
+}
 
-  let manifest = loadManifest()
-  const appsToScan = appFilter ? [appFilter] : Object.keys(APP_REGISTRY)
+export function importAll(appFilter?: string): BatchResult & { imported: string[] } {
+  loadManifest()
+  const apps = appFilter ? [appFilter] : getAppIds()
+  if (apps.some((app) => !getAppIds().includes(app))) throw new Error('Unknown app. Check Settings before importing.')
   const imported: string[] = []
-
-  for (const appName of appsToScan) {
-    for (const appDir of getAppSkillDirs(appName)) {
-      if (!fs.existsSync(appDir)) continue
-
-      const items = listDir(appDir).sort()
-      for (const itemName of items) {
-        if (itemName.startsWith('.')) continue
-
-        const itemPath = path.join(appDir, itemName)
-        if (isSymlink(itemPath)) continue
-
-        const skillName = itemName
-
-        if (manifest.skills[skillName]) {
-          const masterItem = path.join(
-            hub,
-            manifest.skills[skillName].path.replace(/\/$/, '')
-          )
-          const linkPath = createAppLinks(masterItem, appName, itemName)
-          addLink(manifest, skillName, appName, linkPath)
-          saveManifest(manifest)
-          imported.push(skillName)
-          continue
-        }
-
-        try {
-          const name = importSkill(itemPath, true)
-          imported.push(name)
-          manifest = loadManifest()
-        } catch {
-          // skip items that fail to import
-        }
+  const failures: BatchResult['failures'] = []
+  const visited = new Set<string>()
+  for (const app of apps) {
+    for (const dir of getAppSkillDirs(app)) {
+      const location = canonicalPath(dir)
+      if (visited.has(location)) continue
+      visited.add(location)
+      for (const name of listDir(dir).sort()) {
+        if (name.startsWith('.') || isSymlink(path.join(dir, name))) continue
+        try { imported.push(importSkill(path.join(dir, name))) }
+        catch (error) { failures.push({ name: `${app}: ${name}`, error: error instanceof Error ? error.message : String(error) }) }
       }
     }
   }
-
-  return imported
+  return { imported, count: imported.length, failures }
 }
 
-export function linkSkill(
-  skillName: string,
-  app: string,
-  alias?: string
-): string {
-  const hub = getMasterPath()
+export function linkSkill(skillName: string, app: string, alias?: string): string {
+  validateName(skillName)
   const manifest = loadManifest()
-
-  if (!manifest.skills[skillName]) {
-    throw new Error(
-      `Skill '${skillName}' not found in master repo. Available: ${Object.keys(manifest.skills).join(', ') || '(none)'}`
-    )
-  }
-
-  const skillEntry = manifest.skills[skillName]
-  const masterItem = path.join(hub, skillEntry.path.replace(/\/$/, ''))
-
-  if (!fs.existsSync(masterItem)) {
-    throw new Error(`Master skill path does not exist: ${masterItem}`)
-  }
-
-  const linkName = alias || getBaseName(masterItem)
-  const linkPath = createAppLinks(masterItem, app, linkName)
-  addLink(manifest, skillName, app, linkPath)
-  saveManifest(manifest)
-
-  return linkPath
-}
-
-export function unlinkSkill(skillName: string, app: string): void {
-  const manifest = loadManifest()
-
-  if (!manifest.skills[skillName]) {
-    throw new Error(`Skill '${skillName}' not found in manifest`)
-  }
-
-  const links = manifest.skills[skillName].links || {}
-  if (!links[app]) return
-
-  const linkPath = links[app]
-  removeAppLinks(app, getBaseName(linkPath))
-
-  removeLink(manifest, skillName, app)
-  saveManifest(manifest)
-}
-
-export function deactivateSkill(skillName: string, app: string): void {
-  const manifest = loadManifest()
-
-  if (!manifest.skills[skillName]) {
-    throw new Error(`Skill '${skillName}' not found in manifest`)
-  }
-
-  const links = manifest.skills[skillName].links || {}
-  if (!links[app]) {
-    throw new Error(`No active link for '${skillName}' in '${app}'`)
-  }
-
-  const linkPath = links[app]
-  removeAppLinks(app, getBaseName(linkPath))
-
-  deactivateLink(manifest, skillName, app)
-  saveManifest(manifest)
-}
-
-export function activateSkill(skillName: string, app: string): void {
-  const hub = getMasterPath()
-  const manifest = loadManifest()
-
-  if (!manifest.skills[skillName]) {
-    throw new Error(`Skill '${skillName}' not found in manifest`)
-  }
-
   const entry = manifest.skills[skillName]
-  const inactive = entry.inactive || {}
-  if (!inactive[app]) {
-    throw new Error(`No inactive link for '${skillName}' in '${app}'`)
+  if (!entry) throw new Error(`Skill '${skillName}' not found in the hub.`)
+  const target = managedPath(getMasterPath(), entry.path)
+  if (!fs.existsSync(target)) throw new Error(`Master skill path does not exist: ${target}`)
+  const savedPath = entry.links[app] || entry.inactive?.[app]
+  const name = alias || (savedPath ? getBaseName(savedPath) : getBaseName(target))
+  const paths = appLinkPaths(app, name)
+  const transaction = new FileTransaction()
+  return transaction.run(() => {
+    if (entry.links[app] && getBaseName(entry.links[app]) !== name) {
+      for (const link of appLinkPaths(app, getBaseName(entry.links[app]), entry.links[app])) transaction.removeLink(link, target)
+    }
+    for (const link of paths) transaction.link(target, link)
+    addLink(manifest, skillName, app, paths[0])
+    saveManifest(manifest)
+    return paths[0]
+  })
+}
+
+function removeManagedLink(skillName: string, app: string, pause: boolean): void {
+  validateName(skillName)
+  const manifest = loadManifest()
+  const entry = manifest.skills[skillName]
+  if (!entry) throw new Error(`Skill '${skillName}' not found in the hub.`)
+  const active = entry.links[app]
+  const saved = active || entry.inactive?.[app]
+  if (!saved) throw new Error(`No managed link for '${skillName}' in '${app}'.`)
+  if (pause && !active) throw new Error('This link is already paused.')
+  const transaction = new FileTransaction()
+  transaction.run(() => {
+    // A paused destination may now belong to someone else. It is never removed.
+    if (active) {
+      for (const link of appLinkPaths(app, getBaseName(saved), saved)) {
+        transaction.removeLink(link, managedPath(getMasterPath(), entry.path))
+      }
+    }
+    if (pause) deactivateLink(manifest, skillName, app)
+    else {
+      removeLink(manifest, skillName, app)
+      if (entry.inactive) delete entry.inactive[app]
+    }
+    saveManifest(manifest)
+  })
+}
+
+export function unlinkSkill(skill: string, app: string): void { removeManagedLink(skill, app, false) }
+export function deactivateSkill(skill: string, app: string): void { removeManagedLink(skill, app, true) }
+export function activateSkill(skill: string, app: string): void {
+  validateName(skill)
+  if (!loadManifest().skills[skill]?.inactive?.[app]) throw new Error('This link is not paused.')
+  linkSkill(skill, app)
+}
+
+export function setAppPaused(app: string, paused: boolean): BatchResult {
+  if (!getAppIds().includes(app)) throw new Error(`Unknown app '${app}'.`)
+  const manifest = loadManifest()
+  const result: BatchResult = { count: 0, failures: [] }
+  for (const [name, entry] of Object.entries(manifest.skills)) {
+    if (!(paused ? entry.links[app] : entry.inactive?.[app])) continue
+    try {
+      if (paused) deactivateSkill(name, app)
+      else activateSkill(name, app)
+      result.count++
+    } catch (error) { result.failures.push({ name, error: error instanceof Error ? error.message : String(error) }) }
   }
-
-  const linkPath = inactive[app]
-  const masterItem = path.join(hub, entry.path.replace(/\/$/, ''))
-
-  if (!fs.existsSync(masterItem)) {
-    throw new Error(`Master path missing: ${masterItem}`)
-  }
-
-  createAppLinks(masterItem, app, getBaseName(linkPath))
-
-  activateLink(manifest, skillName, app)
-  saveManifest(manifest)
+  return result
 }
 
 export function removeSkillEntirely(skillName: string): void {
+  validateName(skillName)
   const hub = getMasterPath()
   const manifest = loadManifest()
-
-  if (!manifest.skills[skillName]) {
-    throw new Error(`Skill '${skillName}' not found in manifest`)
-  }
-
-  const skillEntry = manifest.skills[skillName]
-
-  // Remove all active symlinks
-  for (const [app, linkStr] of Object.entries(skillEntry.links || {})) {
-    removeAppLinks(app, getBaseName(linkStr))
-  }
-
-  // Remove inactive symlinks too
-  for (const [app, linkStr] of Object.entries(skillEntry.inactive || {})) {
-    removeAppLinks(app, getBaseName(linkStr))
-  }
-
-  // Remove from master repo
-  const masterItem = path.join(hub, skillEntry.path.replace(/\/$/, ''))
-  if (pathExists(masterItem)) {
-    safeRemove(masterItem)
-  }
-
-  removeSkill(manifest, skillName)
-  saveManifest(manifest)
+  const entry = manifest.skills[skillName]
+  if (!entry) throw new Error(`Skill '${skillName}' not found in the hub.`)
+  const target = managedPath(hub, entry.path)
+  const transaction = new FileTransaction()
+  transaction.run(() => {
+    for (const [app, saved] of Object.entries(entry.links)) {
+      for (const link of appLinkPaths(app, getBaseName(saved), saved)) transaction.removeLink(link, target)
+    }
+    for (const link of entry.sourceLinks || []) transaction.removeLink(link, target)
+    // Retain the source and its metadata for manual recovery instead of deleting it.
+    if (pathExists(target)) {
+      const trash = path.join(hub, '.trash', `${Date.now()}-${randomUUID()}`)
+      ensureDir(trash)
+      fs.writeJsonSync(path.join(trash, 'entry.json'), { name: skillName, entry }, { spaces: 2 })
+      transaction.move(target, path.join(trash, getBaseName(target)))
+    }
+    removeSkill(manifest, skillName)
+    saveManifest(manifest)
+  })
 }
 
 export function renameSkillOp(oldName: string, newName: string): void {
+  validateName(oldName)
+  validateName(newName)
   const hub = getMasterPath()
   const manifest = loadManifest()
+  const entry = manifest.skills[oldName]
+  if (!entry) throw new Error(`Skill '${oldName}' not found in the hub.`)
+  if (oldName === newName) return
+  if (manifest.skills[newName]) throw new Error(`Skill '${newName}' already exists in the hub.`)
+  const oldPath = managedPath(hub, entry.path)
+  // Keep a file skill's extension and preserve every app alias, including paused ones.
+  const extension = entry.type === 'file' ? path.extname(oldPath) : ''
+  const fileName = extension && !newName.endsWith(extension) ? newName + extension : newName
+  const newPath = managedPath(hub, fileName)
+  const transaction = new FileTransaction()
+  transaction.run(() => {
+    for (const [app, saved] of Object.entries(entry.links)) {
+      for (const link of appLinkPaths(app, getBaseName(saved), saved)) transaction.removeLink(link, oldPath)
+    }
+    for (const link of entry.sourceLinks || []) transaction.removeLink(link, oldPath)
+    transaction.move(oldPath, newPath)
+    for (const link of entry.sourceLinks || []) transaction.link(newPath, link)
+    for (const [app, saved] of Object.entries(entry.links)) {
+      for (const link of appLinkPaths(app, getBaseName(saved), saved)) transaction.link(newPath, link)
+    }
+    delete manifest.skills[oldName]
+    entry.path = fileName + (entry.type === 'directory' ? '/' : '')
+    manifest.skills[newName] = entry
+    saveManifest(manifest)
+  })
+}
 
-  if (!manifest.skills[oldName]) {
-    throw new Error(`Skill '${oldName}' not found in manifest`)
+export function getManagedAppLinkCount(app: string): number {
+  const manifest = loadManifest()
+  let count = 0
+
+  for (const entry of Object.values(manifest.skills)) {
+    if (entry.links?.[app]) count += 1
+    if (entry.inactive?.[app]) count += 1
   }
-  if (manifest.skills[newName]) {
-    throw new Error(`Skill '${newName}' already exists in manifest`)
-  }
 
-  const skillEntry = manifest.skills[oldName]
-  const oldPath = path.join(hub, skillEntry.path.replace(/\/$/, ''))
+  return count
+}
 
-  if (!fs.existsSync(oldPath)) {
-    throw new Error(`Master path does not exist: ${oldPath}`)
-  }
-
-  const newPath = path.join(hub, newName)
-  fs.renameSync(oldPath, newPath)
-
-  // Update all symlinks
-  for (const [app, linkStr] of Object.entries(skillEntry.links || {})) {
-    removeAppLinks(app, getBaseName(linkStr))
-    const newLinkPath = createAppLinks(newPath, app, newName)
-    skillEntry.links[app] = newLinkPath
-  }
-
-  const renamedManifest = manifestRenameSkill(manifest, oldName, newName)
-  renamedManifest.skills[newName].links = skillEntry.links
-  saveManifest(manifest)
+export function migrateCustomAppPath(app: string, previousPath: string, nextPath: string): void {
+  if (canonicalPath(previousPath) === canonicalPath(nextPath)) return
+  const manifest = loadManifest()
+  const transaction = new FileTransaction()
+  transaction.run(() => {
+    for (const [name, entry] of Object.entries(manifest.skills)) {
+      const active = entry.links[app]
+      if (active) {
+        if (path.resolve(path.dirname(active)) !== path.resolve(previousPath)) throw new Error(`Unexpected saved directory for '${name}'.`)
+        const target = managedPath(getMasterPath(), entry.path)
+        if (!fs.existsSync(target)) throw new Error(`Cannot move '${name}': its source is missing.`)
+        const destination = path.join(nextPath, getBaseName(active))
+        transaction.link(target, destination)
+        transaction.removeLink(active, target)
+        entry.links[app] = destination
+      }
+      if (entry.inactive?.[app]) entry.inactive[app] = path.join(nextPath, getBaseName(entry.inactive[app]))
+    }
+    saveManifest(manifest)
+  })
 }
 
 export interface SyncResults {
@@ -536,111 +360,66 @@ export interface SyncResults {
   missing: string[]
   fixed: string[]
   orphans: string[]
+  failures: Array<{ name: string; error: string }>
 }
 
-export function syncAll(fix: boolean = false): SyncResults {
-  const manifest = loadManifest()
-  const hub = getMasterPath()
+function linkPathsForInspection(app: string, saved: string): string[] {
+  return uniqueLinkPaths([saved, ...(getAppIds().includes(app) ? getAppLinkPaths(app, getBaseName(saved)) : [])])
+}
 
-  const results: SyncResults = {
-    healthy: [],
-    broken: [],
-    missing: [],
-    fixed: [],
-    orphans: []
-  }
-
-  for (const [skillName, entry] of Object.entries(manifest.skills)) {
-    const masterItem = path.join(hub, entry.path.replace(/\/$/, ''))
-    if (!fs.existsSync(masterItem)) {
-      results.missing.push(`${skillName}: master path missing (${masterItem})`)
-      continue
-    }
-
-    for (const [app, linkStr] of Object.entries(entry.links || {})) {
-      const label = `${skillName} → ${app} (${linkStr})`
-
-      if (isSymlink(linkStr)) {
-        if (resolveSymlink(linkStr) === fs.realpathSync(masterItem)) {
-          results.healthy.push(label)
-        } else {
-          results.broken.push(`${label} [points to wrong target]`)
-          if (fix) {
-            fs.unlinkSync(linkStr)
-            createSymlink(masterItem, linkStr)
-            results.fixed.push(label)
-          }
-        }
-      } else if (pathExists(linkStr)) {
-        results.broken.push(`${label} [exists but not a symlink]`)
-      } else {
-        results.broken.push(`${label} [symlink missing]`)
-        if (fix) {
-          ensureDir(path.dirname(linkStr))
-          createSymlink(masterItem, linkStr)
-          results.fixed.push(label)
-        }
-      }
-
-      for (const mirrorLinkPath of getAppLinkPaths(app, getBaseName(linkStr))) {
-        if (path.resolve(mirrorLinkPath) === path.resolve(linkStr)) continue
-
-        const mirrorLabel = `${skillName} → ${app} (${mirrorLinkPath})`
-        if (isSymlink(mirrorLinkPath)) {
-          if (resolveSymlink(mirrorLinkPath) === fs.realpathSync(masterItem)) {
-            results.healthy.push(mirrorLabel)
-          } else {
-            results.broken.push(`${mirrorLabel} [points to wrong target]`)
-            if (fix) {
-              fs.unlinkSync(mirrorLinkPath)
-              createSymlink(masterItem, mirrorLinkPath)
-              results.fixed.push(mirrorLabel)
-            }
-          }
-        } else if (pathExists(mirrorLinkPath)) {
-          results.broken.push(`${mirrorLabel} [exists but not a symlink]`)
-        } else {
-          results.broken.push(`${mirrorLabel} [symlink missing]`)
-          if (fix) {
-            ensureDir(path.dirname(mirrorLinkPath))
-            createSymlink(masterItem, mirrorLinkPath)
-            results.fixed.push(mirrorLabel)
-          }
-        }
-      }
-    }
-  }
-
-  // Scan for orphans
-  const trackedLinks = new Set<string>()
+function findOrphans(manifest: Manifest): OrphanInfo[] {
+  const tracked = new Set<string>()
   for (const entry of Object.values(manifest.skills)) {
-    for (const linkStr of Object.values(entry.links || {})) {
-      try {
-        trackedLinks.add(fs.realpathSync(linkStr))
-      } catch {
-        // broken symlink
-      }
+    for (const [app, saved] of Object.entries(entry.links)) {
+      for (const link of linkPathsForInspection(app, saved)) tracked.add(linkLocation(link))
     }
   }
+  const orphans: OrphanInfo[] = []
+  for (const app of getAppIds()) {
+    const seen = new Set<string>()
+    for (const dir of getAppSkillDirs(app)) {
+      for (const name of listDir(dir).sort()) {
+        const item = path.join(dir, name)
+        const location = linkLocation(item)
+        if (name.startsWith('.') || tracked.has(location) || seen.has(location)) continue
+        seen.add(location)
+        orphans.push({ name, app, path: item, isSymlink: isSymlink(item), description: getSkillDescription(item) })
+      }
+    }
+    for (const skill of discoverReadOnlySkills(app)) {
+      const location = linkLocation(skill.path)
+      if (seen.has(location) || tracked.has(location)) continue
+      seen.add(location)
+      orphans.push({ ...skill, app, isSymlink: isSymlink(skill.path), description: getSkillDescription(skill.path), readOnly: true })
+    }
+  }
+  return orphans
+}
 
-  for (const app of Object.keys(APP_REGISTRY)) {
-    for (const appDir of getAppSkillDirs(app)) {
-      if (!fs.existsSync(appDir)) continue
-      for (const itemName of listDir(appDir)) {
-        if (itemName.startsWith('.')) continue
-        const itemPath = path.join(appDir, itemName)
-        try {
-          const resolved = fs.realpathSync(itemPath)
-          if (!trackedLinks.has(resolved)) {
-            results.orphans.push(`${app}: ${itemName}`)
-          }
-        } catch {
-          results.orphans.push(`${app}: ${itemName}`)
+export function syncAll(fix = false): SyncResults {
+  const manifest = loadManifest()
+  const results: SyncResults = { healthy: [], broken: [], missing: [], fixed: [], orphans: [], failures: [] }
+  for (const [name, entry] of Object.entries(manifest.skills)) {
+    const target = managedPath(getMasterPath(), entry.path)
+    const sourceExists = fs.existsSync(target)
+    if (!sourceExists) results.missing.push(`${name}: source missing (${target})`)
+    for (const [app, saved] of Object.entries(entry.links)) {
+      for (const link of linkPathsForInspection(app, saved)) {
+        const label = `${name} → ${app} (${link})`
+        if (sourceExists && linkPointsTo(link, target)) { results.healthy.push(label); continue }
+        results.broken.push(label)
+        if (fix && sourceExists) {
+          try {
+            appLinkPaths(app, getBaseName(saved), saved)
+            const transaction = new FileTransaction()
+            transaction.run(() => transaction.link(target, link, true))
+            results.fixed.push(label)
+          } catch (error) { results.failures.push({ name: label, error: error instanceof Error ? error.message : String(error) }) }
         }
       }
     }
   }
-
+  results.orphans = findOrphans(manifest).map((orphan) => `${orphan.app}: ${orphan.name}`)
   return results
 }
 
@@ -649,6 +428,7 @@ export interface SkillInfo {
   type: string
   path: string
   hubPath: string
+  sourceMissing: boolean
   description: string
   links: Record<string, { path: string; healthy: boolean }>
   inactive: string[]
@@ -765,6 +545,8 @@ function extractDescriptionFromMarkdown(content: string): string {
   return paragraph.join(' ').trim()
 }
 
+const descriptionCache = new Map<string, { stamp: string; description: string }>()
+
 function getSkillDescription(masterItem: string): string {
   const candidateFiles = isDirectory(masterItem)
     ? SKILL_MARKDOWN_FILENAMES.map((fileName) => path.join(masterItem, fileName))
@@ -776,9 +558,18 @@ function getSkillDescription(masterItem: string): string {
     }
 
     try {
-      const description = extractDescriptionFromMarkdown(
-        fs.readFileSync(candidateFile, 'utf8')
-      )
+      const stat = fs.statSync(candidateFile)
+      if (!stat.isFile()) continue
+      const stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`
+      const cached = descriptionCache.get(candidateFile)
+      if (cached?.stamp === stamp) return cached.description
+      const buffer = Buffer.alloc(Math.min(stat.size, 256 * 1024))
+      const fd = fs.openSync(candidateFile, 'r')
+      let bytes: number
+      try { bytes = fs.readSync(fd, buffer, 0, buffer.length, 0) } finally { fs.closeSync(fd) }
+      const description = extractDescriptionFromMarkdown(buffer.subarray(0, bytes).toString('utf8')).slice(0, 4000)
+      if (descriptionCache.size >= 512) descriptionCache.delete(descriptionCache.keys().next().value!)
+      descriptionCache.set(candidateFile, { stamp, description })
       if (description) {
         return description
       }
@@ -795,6 +586,9 @@ export interface OrphanInfo {
   app: string
   path: string
   isSymlink: boolean
+  description?: string
+  readOnly?: boolean
+  source?: 'plugin' | 'built-in' | 'cli'
 }
 
 export interface SkillsData {
@@ -809,101 +603,25 @@ export interface SkillsData {
 export function getSkillsData(): SkillsData {
   const manifest = loadManifest()
   const hub = getMasterPath()
-  const syncResults = syncAll(false)
-
-  let manifestDirty = false
-  const skills: SkillInfo[] = []
-  for (const [name, entry] of Object.entries(manifest.skills).sort(([a], [b]) =>
-    a.localeCompare(b)
-  )) {
-    const masterItem = path.join(hub, entry.path.replace(/\/$/, ''))
-
-    // Auto-prune entries whose hub source and all links are gone
-    if (!fs.existsSync(masterItem)) {
-      const anyLinkAlive = Object.values(entry.links || {}).some((l) => pathExists(l))
-      const anyInactiveAlive = Object.values(entry.inactive || {}).some((l) => pathExists(l))
-      if (!anyLinkAlive && !anyInactiveAlive) {
-        delete manifest.skills[name]
-        manifestDirty = true
-        continue
+  let healthy = 0
+  let broken = 0
+  const skills: SkillInfo[] = Object.entries(manifest.skills)
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+    .map(([name, entry]) => {
+      const target = managedPath(hub, entry.path)
+      const sourceMissing = !fs.existsSync(target)
+      const links: SkillInfo['links'] = {}
+      for (const [app, saved] of Object.entries(entry.links)) {
+        const isHealthy = !sourceMissing && linkPathsForInspection(app, saved).every((link) => linkPointsTo(link, target))
+        links[app] = { path: saved, healthy: isHealthy }
+        if (isHealthy) healthy++
+        else broken++
       }
-      // Hub source gone but some links remain — skip from display
-      continue
-    }
-
-    const linksOut: Record<string, { path: string; healthy: boolean }> = {}
-
-    for (const [appName, linkStr] of Object.entries(entry.links || {})) {
-      let healthy = false
-      try {
-        healthy =
-          isSymlink(linkStr) &&
-          resolveSymlink(linkStr) === fs.realpathSync(masterItem)
-      } catch {
-        // broken
-      }
-      linksOut[appName] = { path: linkStr, healthy }
-    }
-
-    skills.push({
-      name,
-      type: entry.type || 'directory',
-      path: entry.path || '',
-      hubPath: masterItem,
-      description: getSkillDescription(masterItem),
-      links: linksOut,
-      inactive: Object.keys(entry.inactive || {})
+      return { name, type: entry.type, path: entry.path, hubPath: target, sourceMissing,
+        description: sourceMissing ? '' : getSkillDescription(target), links, inactive: Object.keys(entry.inactive || {}) }
     })
-  }
-
-  if (manifestDirty) {
-    saveManifest(manifest)
-  }
-
-  // Build orphan data
-  const reloadedManifest = loadManifest()
-  const trackedLinks = new Set<string>()
-  for (const entry of Object.values(reloadedManifest.skills)) {
-    for (const linkStr of Object.values(entry.links || {})) {
-      try {
-        trackedLinks.add(fs.realpathSync(linkStr))
-      } catch {
-        // broken
-      }
-    }
-  }
-
-  const orphanDetails: OrphanInfo[] = []
-  for (const appName of Object.keys(APP_REGISTRY)) {
-    for (const appDir of getAppSkillDirs(appName)) {
-      if (!fs.existsSync(appDir)) continue
-      for (const itemName of listDir(appDir).sort()) {
-        if (itemName.startsWith('.')) continue
-        const itemPath = path.join(appDir, itemName)
-        const itemIsSymlink = isSymlink(itemPath)
-        try {
-          if (itemIsSymlink && trackedLinks.has(fs.realpathSync(itemPath))) continue
-        } catch {
-          // broken symlink
-        }
-        orphanDetails.push({
-          name: itemName,
-          app: appName,
-          path: itemPath,
-          isSymlink: itemIsSymlink
-        })
-      }
-    }
-  }
-
-  return {
-    skills,
-    total: skills.length,
-    healthy: syncResults.healthy.length,
-    broken: syncResults.broken.length,
-    orphans: orphanDetails.length,
-    orphanDetails
-  }
+  const orphanDetails = findOrphans(manifest)
+  return { skills, total: skills.length, healthy, broken, orphans: orphanDetails.length, orphanDetails }
 }
 
 export function getAppStatus(): Record<
@@ -913,7 +631,7 @@ export function getAppStatus(): Record<
   const manifest = loadManifest()
   const status: Record<string, { active: number; inactive: number; excluded: boolean }> = {}
 
-  for (const appName of Object.keys(APP_REGISTRY)) {
+  for (const appName of getAppIds()) {
     let activeCount = 0
     let inactiveCount = 0
 

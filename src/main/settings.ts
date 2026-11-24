@@ -3,41 +3,63 @@ import * as path from 'path'
 import * as fs from 'fs-extra'
 import { dialog, shell } from 'electron'
 import {
+  type AppDefinition,
+  type CustomAppDefinition,
   LEGACY_HUB,
+  getAppDefinitions,
+  getCustomAppDefinitions,
   getHubPathSource,
   getMasterPath,
+  normalizeCustomAppDefinitions,
   normalizeHubPath,
+  setCustomAppDefinitions,
   setStoredHubPath
 } from './core/config'
 import { ElectronStore } from './core/store'
-import { initHub, moveHubDirectory } from './core/operations'
+import {
+  getManagedAppLinkCount,
+  initHub,
+  migrateCustomAppPath,
+  moveHubDirectory
+} from './core/operations'
+import type { AppIconTheme } from './app-icon'
 
 export type AppTheme = 'dark' | 'light'
 export type DefaultViewMode = 'grid' | 'kanban'
 
 interface StoredSettings {
   theme: AppTheme
+  appIconTheme: AppIconTheme
   defaultViewMode: DefaultViewMode
   autoRefresh: boolean
   confirmDestructiveActions: boolean
   hubSetupPromptHandled: boolean
+  hiddenAppIds: string[]
+  customApps: CustomAppDefinition[]
 }
 
 export interface AppSettings {
   theme: AppTheme
+  appIconTheme: AppIconTheme
   defaultViewMode: DefaultViewMode
   autoRefresh: boolean
   confirmDestructiveActions: boolean
   hubPath: string
   hubPathSource: 'env' | 'custom' | 'default'
+  hiddenAppIds: string[]
+  customApps: CustomAppDefinition[]
+  appCatalog: AppDefinition[]
 }
 
 export interface AppSettingsPatch {
   theme?: AppTheme
+  appIconTheme?: AppIconTheme
   defaultViewMode?: DefaultViewMode
   autoRefresh?: boolean
   confirmDestructiveActions?: boolean
   hubPath?: string
+  hiddenAppIds?: string[]
+  customApps?: CustomAppDefinition[]
 }
 
 export interface HubSetupStatus {
@@ -59,10 +81,13 @@ const settingsStore = new ElectronStore<StoredSettings>({
   name: 'app-settings',
   defaults: {
     theme: 'dark',
+    appIconTheme: 'dark',
     defaultViewMode: 'grid',
     autoRefresh: true,
     confirmDestructiveActions: true,
-    hubSetupPromptHandled: false
+    hubSetupPromptHandled: false,
+    hiddenAppIds: [],
+    customApps: []
   }
 })
 
@@ -141,6 +166,10 @@ function sanitizeTheme(theme: AppTheme | undefined): AppTheme | undefined {
   return theme === 'dark' || theme === 'light' ? theme : undefined
 }
 
+function sanitizeAppIconTheme(theme: AppIconTheme | undefined): AppIconTheme | undefined {
+  return theme === 'dark' || theme === 'light' ? theme : undefined
+}
+
 function sanitizeViewMode(
   viewMode: DefaultViewMode | undefined
 ): DefaultViewMode | undefined {
@@ -148,13 +177,23 @@ function sanitizeViewMode(
 }
 
 export function getAppSettings(): AppSettings {
+  const appCatalog = getAppDefinitions()
+  const appIds = new Set(appCatalog.map((app) => app.id))
+  const hiddenAppIds = (settingsStore.get('hiddenAppIds') || []).filter((id) =>
+    appIds.has(id)
+  )
+
   return {
     theme: sanitizeTheme(settingsStore.get('theme')) || 'dark',
+    appIconTheme: sanitizeAppIconTheme(settingsStore.get('appIconTheme')) || 'dark',
     defaultViewMode: sanitizeViewMode(settingsStore.get('defaultViewMode')) || 'grid',
     autoRefresh: Boolean(settingsStore.get('autoRefresh')),
     confirmDestructiveActions: Boolean(settingsStore.get('confirmDestructiveActions')),
     hubPath: getMasterPath() || DEFAULT_HUB,
-    hubPathSource: getHubPathSource()
+    hubPathSource: getHubPathSource(),
+    hiddenAppIds,
+    customApps: getCustomAppDefinitions(),
+    appCatalog
   }
 }
 
@@ -209,22 +248,48 @@ export async function revealPath(targetPath: string): Promise<void> {
 }
 
 export function updateAppSettings(patch: AppSettingsPatch): AppSettings {
-  const nextTheme = sanitizeTheme(patch.theme)
-  if (nextTheme) {
-    settingsStore.set('theme', nextTheme)
-  }
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Settings must be an object.')
+  if (patch.hiddenAppIds !== undefined && (!Array.isArray(patch.hiddenAppIds) || patch.hiddenAppIds.some((id) => typeof id !== 'string'))) throw new Error('Hidden apps must be an array of app identifiers.')
+  if (patch.hubPath !== undefined && (typeof patch.hubPath !== 'string' || !normalizeHubPath(patch.hubPath))) throw new Error('Hub path cannot be empty.')
+  if (patch.hubPath !== undefined && getHubPathSource() === 'env') throw new Error('SKM_HUB is set in the environment, so the app cannot change the hub path here.')
+  const moves: Array<{ id: string; from: string; to: string }> = []
+  const previousApps = getCustomAppDefinitions()
+  const nextApps = patch.customApps ? normalizeCustomAppDefinitions(patch.customApps) : previousApps
+  const movingHub = typeof patch.hubPath === 'string' && normalizeHubPath(patch.hubPath) !== getMasterPath()
+  if (movingHub && JSON.stringify(nextApps) !== JSON.stringify(previousApps)) throw new Error('Save custom app changes before moving the hub, so each migration can be recovered independently.')
 
-  const nextViewMode = sanitizeViewMode(patch.defaultViewMode)
-  if (nextViewMode) {
-    settingsStore.set('defaultViewMode', nextViewMode)
-  }
+  if (patch.customApps) {
+    const nextById = new Map(nextApps.map((app) => [app.id, app]))
 
-  if (typeof patch.autoRefresh === 'boolean') {
-    settingsStore.set('autoRefresh', patch.autoRefresh)
-  }
+    for (const previousApp of previousApps) {
+      const nextApp = nextById.get(previousApp.id)
+      if (!nextApp) {
+        const linkCount = getManagedAppLinkCount(previousApp.id)
+        if (linkCount > 0) {
+          throw new Error(
+            `Remove the ${linkCount} active or paused managed link${linkCount === 1 ? '' : 's'} for ${previousApp.label} before deleting the app.`
+          )
+        }
+        continue
+      }
 
-  if (typeof patch.confirmDestructiveActions === 'boolean') {
-    settingsStore.set('confirmDestructiveActions', patch.confirmDestructiveActions)
+      if (nextApp.path !== previousApp.path) {
+        moves.push({ id: previousApp.id, from: previousApp.path, to: nextApp.path })
+      }
+    }
+
+    const completed: typeof moves = []
+    try {
+      for (const move of moves) { migrateCustomAppPath(move.id, move.from, move.to); completed.push(move) }
+      setCustomAppDefinitions(nextApps)
+    } catch (error) {
+      const rollbackErrors: string[] = []
+      for (const move of completed.reverse()) {
+        try { migrateCustomAppPath(move.id, move.to, move.from) } catch (rollback) { rollbackErrors.push(String(rollback)) }
+      }
+      if (rollbackErrors.length) throw new Error(`${String(error)}. Some paths could not be restored: ${rollbackErrors.join('; ')}`)
+      throw error
+    }
   }
 
   if (typeof patch.hubPath === 'string') {
@@ -243,6 +308,42 @@ export function updateAppSettings(patch: AppSettingsPatch): AppSettings {
       settingsStore.set('hubSetupPromptHandled', true)
     }
   }
+
+  const nextTheme = sanitizeTheme(patch.theme)
+  if (nextTheme) {
+    settingsStore.set('theme', nextTheme)
+  }
+
+  const nextAppIconTheme = sanitizeAppIconTheme(patch.appIconTheme)
+  if (nextAppIconTheme) {
+    settingsStore.set('appIconTheme', nextAppIconTheme)
+  }
+
+  const nextViewMode = sanitizeViewMode(patch.defaultViewMode)
+  if (nextViewMode) {
+    settingsStore.set('defaultViewMode', nextViewMode)
+  }
+
+  if (typeof patch.autoRefresh === 'boolean') {
+    settingsStore.set('autoRefresh', patch.autoRefresh)
+  }
+
+  if (typeof patch.confirmDestructiveActions === 'boolean') {
+    settingsStore.set('confirmDestructiveActions', patch.confirmDestructiveActions)
+  }
+
+  if (patch.hiddenAppIds) {
+    const validIds = new Set(getAppDefinitions().map((app) => app.id))
+    const hiddenAppIds = Array.from(
+      new Set(
+        patch.hiddenAppIds
+          .map((id) => String(id).trim().toLowerCase())
+          .filter((id) => validIds.has(id))
+      )
+    )
+    settingsStore.set('hiddenAppIds', hiddenAppIds)
+  }
+
 
   return getAppSettings()
 }
