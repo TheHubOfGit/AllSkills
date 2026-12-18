@@ -5,7 +5,7 @@ import {
   ArrowRightLeft,
   Columns3,
   FolderOpen,
-  LayoutGrid,
+  List,
   Moon,
   Plus,
   RefreshCw,
@@ -369,7 +369,7 @@ export function SettingsModal({
                 />
                 <ChoiceGroup
                   title="Default view"
-                  options={[{ value: 'grid', label: 'List', icon: LayoutGrid }, { value: 'kanban', label: 'Board', icon: Columns3 }]}
+                  options={[{ value: 'grid', label: 'List', icon: List }, { value: 'kanban', label: 'Board', icon: Columns3 }]}
                   value={draft.defaultViewMode}
                   onChange={(defaultViewMode) => setDraft((current) => ({ ...current, defaultViewMode: defaultViewMode as AppSettings['defaultViewMode'] }))}
                 />

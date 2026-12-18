@@ -30,7 +30,11 @@ The Electron configuration must be named `electron.vite.config.ts`. The build ve
 - **Check links** reports missing sources and broken destinations. **Repair** can recreate missing links or retarget broken symlinks; it never overwrites a real file or folder.
 - **Settings** controls visible apps, custom app directories, themes and behavior. Hidden apps keep their connections and remain included in background checks and batch operations.
 
-Search includes descriptions, paths and visible app names. Status filters distinguish healthy, paused, broken, missing, unlinked and unmanaged skills. Click a skill name for details. Use Command/Ctrl+K for search and Command/Ctrl+, for settings.
+**All skills** includes the hub and visible installations outside it. **Outside hub** opens just those installations. Search includes descriptions, paths and visible app names. Use Command/Ctrl+K for search and Command/Ctrl+, for settings.
+
+Select an app in the sidebar or the table header to filter by that app. Its view includes **Pause all** and **Resume all**. Status counts reflect the search and selected app. Each managed skill has one status, with missing sources taking priority over broken links, then paused links, healthy links and unlinked skills.
+
+In List view, click a skill for details or use its **…** menu to rename or remove it. Select an empty cell to link to that app, or a connection to pause or resume it. Arrow keys move between connections. Narrow windows show connected apps and a **+** button. The **…** menu beside **Import skill** contains repair and bulk import actions.
 
 ## Antigravity skills
 

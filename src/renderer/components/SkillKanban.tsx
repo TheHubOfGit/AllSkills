@@ -10,7 +10,7 @@ interface SkillKanbanProps {
   apps: string[]
   appLabels?: Record<string, string>
   loading: boolean
-  masterPath: string
+  selectedApp: string | null
   onLink: (skill: string) => void
   onRename: (skill: string) => void
   onRemove: (skill: string) => void
@@ -30,7 +30,7 @@ export function SkillKanban({
   apps,
   appLabels = {},
   loading,
-  masterPath,
+  selectedApp,
   onLink,
   onRename,
   onRemove,
@@ -60,7 +60,7 @@ export function SkillKanban({
     }
   }
 
-  const allColumns = [...apps, 'unlinked']
+  const allColumns = (selectedApp ? [selectedApp] : [...apps, 'unlinked']).filter((col) => columns[col].length)
 
   if (loading) {
     return (
@@ -88,7 +88,7 @@ export function SkillKanban({
 
   return (
     <div
-      className="flex min-w-0 gap-4 overflow-x-auto px-1 pb-4 pt-1 focus-visible:outline-offset-[-3px]"
+      className="skill-board"
       tabIndex={0}
       role="region"
       aria-label="Skills grouped by app"
@@ -100,7 +100,7 @@ export function SkillKanban({
         const label = isUnlinked ? 'Unlinked' : appLabels[col] || col
 
         return (
-          <section key={col} className="w-[320px] min-w-[300px] shrink-0" aria-label={`${label} skills`}>
+          <section key={col} className="board-column" aria-label={`${label} skills`}>
             <div className="mb-3 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-1 pb-3">
               <div className="flex min-w-0 items-center gap-2.5">
                 {isUnlinked ? (
@@ -122,30 +122,20 @@ export function SkillKanban({
             </div>
 
             <div className="min-h-[250px] space-y-3">
-              {placements.length === 0 ? (
-                <div className="px-4 py-12 text-center text-[13px] leading-5 text-[var(--muted-foreground)]">
-                  No skills
-                </div>
-              ) : (
-                placements.slice(0, limits[col] || 30).map(({ skill, scopedApp }) => (
-                  <SkillCard
-                    key={`${col}:${skill.name}`}
-                    onInspect={onInspect}
-                    skill={skill}
-                    apps={apps}
-                    appLabels={appLabels}
-                    masterPath={masterPath}
-                    compact
-                    scopedApp={scopedApp}
-                    onLink={onLink}
-                    onRename={onRename}
-                    onRemove={onRemove}
-                    onRemoveLink={onRemoveLink}
-                    onActivate={onActivate}
-                    onRevealPath={onRevealPath}
-                  />
-                ))
-              )}
+              {placements.slice(0, limits[col] || 30).map(({ skill, scopedApp }) => (
+                <SkillCard
+                  key={`${col}:${skill.name}`}
+                  onInspect={onInspect}
+                  skill={skill}
+                  scopedApp={scopedApp}
+                  onLink={onLink}
+                  onRename={onRename}
+                  onRemove={onRemove}
+                  onRemoveLink={onRemoveLink}
+                  onActivate={onActivate}
+                  onRevealPath={onRevealPath}
+                />
+              ))}
               {placements.length > (limits[col] || 30) && (
                 <button
                   type="button"

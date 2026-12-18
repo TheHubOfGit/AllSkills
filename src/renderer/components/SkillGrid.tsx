@@ -1,19 +1,57 @@
-import { AlertCircle, Check, ChevronLeft, ChevronRight, CirclePause, FileText, Folder, Link2, Pencil, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { AlertCircle, Check, ChevronLeft, ChevronRight, CirclePause, FileText, Folder, Minus, Plus } from 'lucide-react'
+import { useState, type KeyboardEvent } from 'react'
 import type { SkillInfo } from '../lib/types'
-import { skillState } from '../lib/skill-filters'
+import { skillState, type SkillStatus } from '../lib/skill-filters'
 import { AppIcon, SkillConnectionArtwork } from './AppIcon'
+import { SkillActions, type SkillActionProps } from './SkillActions'
 
-interface SkillGridProps {
-  skills: SkillInfo[]; apps: string[]; appLabels: Record<string, string>; loading: boolean; masterPath: string
-  onLink: (skill: string) => void; onRename: (skill: string) => void; onRemove: (skill: string) => void
-  onRemoveLink: (skill: string, app: string) => void; onActivate: (skill: string, app: string) => void
-  onRevealPath: (path: string) => void; hasActiveFilters: boolean; onClearFilters: () => void
-  onImport: () => void; onInspect: (skill: string) => void
+interface SkillGridProps extends SkillActionProps {
+  skills: SkillInfo[]
+  apps: string[]
+  selectedApp: string | null
+  appLabels: Record<string, string>
+  loading: boolean
+  onRemoveLink: (skill: string, app: string) => void
+  onActivate: (skill: string, app: string) => void
+  hasActiveFilters: boolean
+  onClearFilters: () => void
+  onImport: () => void
+  onInspect: (skill: string) => void
+  onSelectApp: (app: string | null) => void
 }
+
+const statusLabels: Record<SkillStatus, string> = {
+  missing: 'Missing source', broken: 'Broken link', paused: 'Paused', healthy: 'Healthy', unlinked: 'Unlinked'
+}
+
 const PAGE_SIZE = 40
 
-export function SkillGrid({ skills, apps, appLabels, loading, onLink, onRename, onRemove, onRemoveLink, onActivate, hasActiveFilters, onClearFilters, onImport, onInspect }: SkillGridProps) {
+function navigateConnections(event: KeyboardEvent<HTMLButtonElement>) {
+  const current = event.currentTarget
+  const row = current.closest('tr')
+  if (!row) return
+  const buttons = (item: Element) => Array.from(item.querySelectorAll<HTMLButtonElement>('.connection:enabled'))
+    .filter((button) => button.offsetWidth)
+  const horizontal = event.key === 'ArrowRight' || event.key === 'ArrowLeft'
+  const vertical = event.key === 'ArrowDown' || event.key === 'ArrowUp'
+  if (!horizontal && !vertical) return
+  event.preventDefault()
+  if (horizontal) {
+    const cells = buttons(row)
+    cells[cells.indexOf(current) + (event.key === 'ArrowRight' ? 1 : -1)]?.focus()
+  } else {
+    const next = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling
+    if (!next) return
+    const cells = buttons(next)
+    const sameApp = cells.find((button) => button.dataset.app === current.dataset.app)
+    const target = sameApp || cells[0] || next.querySelector<HTMLButtonElement>('.skill-summary')
+    target?.focus()
+  }
+}
+
+export function SkillGrid(props: SkillGridProps) {
+  const { skills, apps, selectedApp, appLabels, loading, onLink, onRemoveLink, onActivate,
+    hasActiveFilters, onClearFilters, onImport, onInspect } = props
   const [page, setPage] = useState(0)
   const signature = skills.map((skill) => skill.name).join('\0')
   const [previousSignature, setPreviousSignature] = useState(signature)
@@ -34,7 +72,7 @@ export function SkillGrid({ skills, apps, appLabels, loading, onLink, onRename, 
           </div>
         )}
         <h2>{hasActiveFilters ? 'No skills match these filters' : 'Your skill library starts here'}</h2>
-        <p>{hasActiveFilters ? 'Try another search or clear your filters.' : 'Import a skill to share it across your AI apps. You can also review unmanaged skills below.'}</p>
+        <p>{hasActiveFilters ? 'Try another search or clear your filters.' : 'Import a skill to share it across your AI apps.'}</p>
         <button type="button" className="primary-button mt-5" onClick={hasActiveFilters ? onClearFilters : onImport}>
           {hasActiveFilters ? 'Clear filters' : 'Import skill'}
         </button>
@@ -42,144 +80,101 @@ export function SkillGrid({ skills, apps, appLabels, loading, onLink, onRename, 
     )
   }
 
+  function connection(skill: SkillInfo, app: string, compact: boolean) {
+    const label = appLabels[app] || app
+    const link = skill.links[app]
+    const paused = skill.inactive.includes(app)
+    const state = paused ? 'paused' : !link ? 'empty' : link.healthy ? 'healthy' : 'broken'
+    const action = paused ? 'Resume' : !link ? 'Link' : link.healthy ? 'Pause' : 'Pause broken link for'
+    const title = `${action} ${skill.name} ${link || paused ? 'in' : 'to'} ${label}`
+    return (
+      <button key={app} type="button" className="connection" data-state={state} data-app={app} onKeyDown={navigateConnections}
+        disabled={skill.sourceMissing && (!link || paused)} title={title} aria-label={title}
+        onClick={() => paused ? onActivate(skill.name, app) : link ? onRemoveLink(skill.name, app) : onLink(skill.name, app)}>
+        {compact && <AppIcon appId={app} label={label} size={17} />}
+        {paused ? <CirclePause size={16} /> : !link ? <><Minus size={13} /><Plus size={15} /></> :
+          !link.healthy ? <AlertCircle size={16} /> : !compact && <Check size={16} strokeWidth={2.3} />}
+      </button>
+    )
+  }
+
+  function changePage(page: number) {
+    setPage(page)
+    document.getElementById('library-results')?.scrollTo(0, 0)
+  }
+
   return (
-    <section
-      className="min-w-0 overflow-hidden rounded-[var(--radius-panel)] border border-[var(--border-subtle)] bg-[var(--card)]"
-      aria-label="Skill library"
-      aria-busy={loading}
-    >
-      <div
-        className="relative overflow-x-auto focus-visible:outline-offset-[-3px]"
-        tabIndex={0}
-        role="region"
-        aria-label="Skills and app connections"
-      >
-        <table className="skill-table" style={{ minWidth: `${640 + apps.length * 44}px` }}>
-          <caption className="sr-only">Managed skills. Select a skill name for details. Select an app connection to pause or resume it.</caption>
-          <colgroup>
-            <col style={{ width: 208 }} />
-            <col />
-            {apps.map((app) => <col key={app} style={{ width: 44 }} />)}
-            <col style={{ width: 128 }} />
-            <col style={{ width: 112 }} />
-          </colgroup>
-          <thead>
-            <tr>
-              <th scope="col">Skill</th>
-              <th scope="col">Description</th>
-              {apps.map((app) => (
-                <th key={app} scope="col" className="app-cell" title={appLabels[app] || app}>
-                  <AppIcon appId={app} label={appLabels[app] || app} size={18} />
-                  <span className="sr-only">{appLabels[app] || app}</span>
-                </th>
-              ))}
-              <th scope="col">Status</th>
-              <th scope="col"><span className="sr-only">Actions</span></th>
+    <section className="skill-list" data-compact={apps.length > 10} aria-label="Skill library" aria-busy={loading}>
+      <table className="skill-table">
+        <caption className="sr-only">Managed skills. Select a skill for details. Select a connection to link, pause or resume. Use arrow keys to move between connections.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Skill</th>
+            {apps.map((app) => (
+              <th key={app} scope="col" className="app-cell" data-selected={app === selectedApp}
+                title={appLabels[app] || app}>
+                <button type="button" className="icon-button" aria-label={`Filter by ${appLabels[app] || app}`}
+                  title={`Filter by ${appLabels[app] || app}`} aria-pressed={app === selectedApp}
+                  onClick={() => props.onSelectApp(selectedApp === app ? null : app)}>
+                  <AppIcon appId={app} label={appLabels[app] || app} size={21} />
+                </button>
+              </th>
+            ))}
+            <th scope="col" className="compact-apps">Apps</th>
+            <th scope="col" className="status-cell">Status</th>
+            <th scope="col" className="actions-cell"><span className="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {loading ? Array.from({ length: 6 }, (_, index) => (
+            <tr key={index} aria-hidden="true">
+              <td colSpan={apps.length + 4}><span className="block h-10 animate-pulse rounded bg-[var(--secondary)]" /></td>
             </tr>
-          </thead>
-          <tbody>
-            {loading ? Array.from({ length: 6 }, (_, index) => (
-              <tr key={index} aria-hidden="true">
-                <td colSpan={apps.length + 4}>
-                  <span className="block h-10 animate-pulse rounded-[var(--radius-control)] bg-[var(--secondary)]" />
+          )) : pageSkills.map((skill) => {
+            const { status, links } = skillState(skill, visibleApps, selectedApp)
+            const connected = apps.filter((app) => skill.links[app] || skill.inactive.includes(app))
+            const Icon = skill.type === 'file' ? FileText : Folder
+            return (
+              <tr key={skill.name}>
+                <th scope="row">
+                  <button type="button" className="skill-summary" onClick={() => onInspect(skill.name)}
+                    title={skill.name + '\n' + (skill.description || skill.path)} aria-label={`View ${skill.name}`}>
+                    <span className="skill-symbol" data-file={skill.type === 'file'}><Icon size={17} /></span>
+                    <span className="min-w-0">
+                      <strong className="block truncate">{skill.name}</strong>
+                      <span className="block truncate">{skill.description || skill.path}</span>
+                    </span>
+                  </button>
+                </th>
+                {apps.map((app) => (
+                  <td key={app} className="app-cell" data-selected={app === selectedApp}>{connection(skill, app, false)}</td>
+                ))}
+                <td className="compact-apps">
+                  <div>
+                    {connected.map((app) => connection(skill, app, true))}
+                    {connected.length < apps.length && <button type="button" className="icon-button" title="Link to app"
+                      aria-label={`Link ${skill.name}`} disabled={skill.sourceMissing} onClick={() => onLink(skill.name)}><Plus size={15} /></button>}
+                  </div>
                 </td>
+                <td className="status-cell">
+                  <span className="skill-status" data-state={status}>{status === 'paused' && links ? 'Some paused' : statusLabels[status]}</span>
+                </td>
+                <td className="actions-cell"><SkillActions {...props} skill={skill} /></td>
               </tr>
-            )) : pageSkills.map((skill) => {
-              const state = skillState(skill, visibleApps)
-              const status = state.missing ? ['Missing source', 'danger'] : state.broken ? ['Broken link', 'danger'] : state.paused ? [state.links ? 'Some paused' : 'Paused', 'warning'] : !state.links ? ['Unlinked', 'muted'] : ['Healthy', 'success']
-
-              return (
-                <tr key={skill.name}>
-                  <th scope="row">
-                    <button
-                      type="button"
-                      className="skill-name rounded-sm"
-                      style={{ fontSize: '0.9375rem' }}
-                      onClick={() => onInspect(skill.name)}
-                      title={`View ${skill.name}`}
-                    >
-                      {skill.type === 'file' ? <FileText size={16} aria-hidden="true" /> : <Folder size={16} aria-hidden="true" />}
-                      <span>{skill.name}</span>
-                    </button>
-                  </th>
-                  <td>
-                    <p className="line-clamp-2 break-words text-[13px] leading-5 text-[var(--muted-foreground)]" title={skill.description || skill.path}>
-                      {skill.description || (state.missing ? 'Restore the source to repair this skill.' : skill.path)}
-                    </p>
-                  </td>
-                  {apps.map((app) => {
-                    const link = skill.links[app]
-                    const paused = skill.inactive.includes(app)
-                    const label = appLabels[app] || app
-
-                    return (
-                      <td key={app} className="app-cell">
-                        {paused ? (
-                          <button
-                            type="button"
-                            disabled={state.missing}
-                            className="connection bg-[var(--warning-surface)] text-[var(--warning)]"
-                            onClick={() => onActivate(skill.name, app)}
-                            title={state.missing ? `${skill.name} in ${label}: paused; source missing` : `Resume ${skill.name} in ${label}`}
-                            aria-label={`Resume ${skill.name} in ${label}. Currently paused${state.missing ? '; unavailable while the source is missing.' : '.'}`}
-                          >
-                            <CirclePause size={16} aria-hidden="true" />
-                          </button>
-                        ) : link ? (
-                          <button
-                            type="button"
-                            className={`connection ${link.healthy ? 'bg-[var(--success-surface)] text-[var(--success)]' : 'bg-[var(--danger-surface)] text-[var(--destructive)]'}`}
-                            onClick={() => onRemoveLink(skill.name, app)}
-                            title={`${link.healthy ? 'Pause' : 'Pause broken link for'} ${skill.name} in ${label}`}
-                            aria-label={`Pause ${skill.name} in ${label}. ${link.healthy ? 'Currently linked.' : 'Link is broken.'}`}
-                          >
-                            {link.healthy ? <Check size={16} aria-hidden="true" /> : <AlertCircle size={16} aria-hidden="true" />}
-                          </button>
-                        ) : (
-                          <span className="inline-flex h-8 w-[30px] items-center justify-center text-[var(--muted-foreground)]">
-                            <span aria-hidden="true">·</span>
-                            <span className="sr-only">{skill.name} is not linked to {label}</span>
-                          </span>
-                        )}
-                      </td>
-                    )
-                  })}
-                  <td><span className={`status-text status-${status[1]}`}>{status[0]}</span></td>
-                  <td>
-                    <div className="flex items-center justify-end gap-1">
-                      <button type="button" disabled={state.missing} className="icon-button" title={`Link ${skill.name}`} aria-label={`Link ${skill.name}`} onClick={() => onLink(skill.name)}>
-                        <Link2 size={16} aria-hidden="true" />
-                      </button>
-                      <button type="button" disabled={state.missing} className="icon-button" title={`Rename ${skill.name}`} aria-label={`Rename ${skill.name}`} onClick={() => onRename(skill.name)}>
-                        <Pencil size={16} aria-hidden="true" />
-                      </button>
-                      <button type="button" className="icon-button text-[var(--destructive)]" title={`Remove ${skill.name}`} aria-label={`Remove ${skill.name}`} onClick={() => onRemove(skill.name)}>
-                        <Trash2 size={16} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-      {!loading && (
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--surface-toolbar)] px-4 py-3 text-xs text-[var(--muted-foreground)]">
-          <span aria-live="polite" className="tabular-nums">
-            {currentPage * PAGE_SIZE + 1}–{Math.min((currentPage + 1) * PAGE_SIZE, skills.length)} of {skills.length} skills
-          </span>
-          {pageCount > 1 ? (
-            <div className="flex items-center gap-2">
-              <button type="button" className="icon-button" aria-label="Previous page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
-                <ChevronLeft size={16} aria-hidden="true" />
-              </button>
-              <span className="tabular-nums">Page {currentPage + 1} of {pageCount}</span>
-              <button type="button" className="icon-button" aria-label="Next page" disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>
-                <ChevronRight size={16} aria-hidden="true" />
-              </button>
-            </div>
-          ) : <span>Click a skill for details · Click a connection to pause or resume</span>}
+            )
+          })}
+        </tbody>
+      </table>
+      {!loading && pageCount > 1 && (
+        <footer className="pagination">
+          <span aria-live="polite">{currentPage * PAGE_SIZE + 1}–{Math.min((currentPage + 1) * PAGE_SIZE, skills.length)} of {skills.length} skills</span>
+          <button type="button" className="icon-button" aria-label="Previous page" disabled={currentPage === 0} onClick={() => changePage(currentPage - 1)}>
+            <ChevronLeft size={16} />
+          </button>
+          <span>Page {currentPage + 1} of {pageCount}</span>
+          <button type="button" className="icon-button" aria-label="Next page" disabled={currentPage >= pageCount - 1} onClick={() => changePage(currentPage + 1)}>
+            <ChevronRight size={16} />
+          </button>
         </footer>
       )}
     </section>

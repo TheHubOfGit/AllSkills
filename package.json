@@ -1,6 +1,6 @@
 {
   "name": "allskills",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Unified AI skill hub across multiple platforms",
   "main": "./out/main/index.js",
   "scripts": {

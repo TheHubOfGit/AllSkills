@@ -1,12 +1,12 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Toaster, toast } from 'sonner'
-import { AlertTriangle, RotateCw } from 'lucide-react'
+import { AlertTriangle, CirclePause, Play, RotateCw, Wrench, Download } from 'lucide-react'
 import { useSkills, isDesktop } from './hooks/useSkills'
 import { useSettings } from './hooks/useSettings'
 import { Layout } from './components/Layout'
 import { StatsBar } from './components/StatsBar'
 import { SearchFilter } from './components/SearchFilter'
-import { AppToggleBar } from './components/AppToggleBar'
+import { AppNavigation } from './components/AppNavigation'
 import { SkillGrid } from './components/SkillGrid'
 import { SkillKanban } from './components/SkillKanban'
 import { OrphanSection } from './components/OrphanSection'
@@ -16,7 +16,7 @@ import { RenameModal } from './components/RenameModal'
 import { HubSetupModal } from './components/HubSetupModal'
 import { SettingsModal } from './components/SettingsModal'
 import { SkillDetailsModal } from './components/SkillDetailsModal'
-import { filterSkills, skillState, type SortOrder, type StatusFilter } from './lib/skill-filters'
+import { filterLibrary, type SortOrder, type StatusFilter } from './lib/skill-filters'
 import type { BatchResult, SkillInfo } from './lib/types'
 import type { AppSettings, AppSettingsPatch } from './lib/types'
 
@@ -76,8 +76,8 @@ export default function App() {
   const [hubSetupOpen, setHubSetupOpen] = useState(false)
   const [hubSetupBusy, setHubSetupBusy] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const orphanSectionRef = useRef<HTMLDivElement | null>(null)
-  const [linkModal, setLinkModal] = useState<{ open: boolean; skill: string }>({
+  const results = useRef<HTMLDivElement>(null)
+  const [linkModal, setLinkModal] = useState<{ open: boolean; skill: string; app?: string }>({
     open: false,
     skill: ''
   })
@@ -153,33 +153,14 @@ export default function App() {
     counts[skill.app] = (counts[skill.app] || 0) + 1
     return counts
   }, {}), [visibleOrphans])
-  const unlinkedCount = useMemo(
-    () =>
-      skills.filter(
-        (skill) =>
-          !Object.keys(skill.links).some((app) => visibleAppSet.has(app)) &&
-          !skill.inactive.some((app) => visibleAppSet.has(app))
-      ).length,
-    [skills, visibleAppSet]
-  )
-
-  const filteredSkills = useMemo(() => filterSkills(skills, {
+  const outside = statusFilter === 'unmanaged'
+  const { filteredSkills, filteredOrphans, counts } = useMemo(() => filterLibrary(skills, visibleOrphans, {
     query: searchQuery, app: filterApp, status: statusFilter, visibleApps: visibleAppSet, labels: appLabels, sort: sortOrder
-  }), [skills, searchQuery, filterApp, statusFilter, visibleAppSet, appLabels, sortOrder])
-  const filteredOrphans = useMemo(() => visibleOrphans.filter((orphan) => {
-    if (filterApp && orphan.app !== filterApp) return false
-    const haystack = `${orphan.name} ${orphan.description || ''} ${orphan.path} ${orphan.app} ${orphan.source || ''} ${appLabels[orphan.app] || ''}`.toLowerCase()
-    return searchQuery.toLowerCase().trim().split(/\s+/).every((word) => haystack.includes(word))
-  }), [visibleOrphans, filterApp, searchQuery, appLabels])
-  const counts = useMemo(() => {
-    const states = skills.map((skill) => skillState(skill, visibleAppSet))
-    return {
-      missing: states.filter((state) => state.missing).length,
-      broken: states.filter((state) => state.broken > 0).length,
-      paused: states.filter((state) => state.paused > 0).length,
-      healthy: states.filter((state) => !state.missing && state.links > 0 && !state.broken).length
-    }
-  }, [skills, visibleAppSet])
+  }), [skills, visibleOrphans, searchQuery, filterApp, statusFilter, visibleAppSet, appLabels, sortOrder])
+
+  useEffect(() => {
+    results.current?.scrollTo(0, 0)
+  }, [filterApp, searchQuery, statusFilter, sortOrder, viewMode])
 
   const hasActiveFilters =
     Boolean(searchQuery.trim()) || Boolean(filterApp) || statusFilter !== 'all'
@@ -188,19 +169,6 @@ export default function App() {
     setSearchQuery('')
     setFilterApp(null)
     setStatusFilter('all')
-  }, [])
-
-  const handleStatusFilterChange = useCallback((nextFilter: StatusFilter) => {
-    setStatusFilter(nextFilter)
-
-    if (nextFilter === 'unmanaged') {
-      window.setTimeout(() => {
-        orphanSectionRef.current?.scrollIntoView({
-          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-          block: 'start'
-        })
-      }, 40)
-    }
   }, [])
 
   const handleRevealPath = useCallback(async (targetPath: string) => {
@@ -508,7 +476,7 @@ export default function App() {
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]')) return
+      if (document.querySelector('dialog[open], #sidebar[data-open="true"]')) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         document.getElementById('skill-search')?.focus()
@@ -521,9 +489,42 @@ export default function App() {
     return () => window.removeEventListener('keydown', keydown)
   }, [mutating])
 
+  const showManaged = !outside && !(error && !data) && (loading || filteredSkills.length > 0 || !filteredOrphans.length)
+  const selectedStatus = filterApp ? appStatus?.[filterApp] : null
+  const busy = mutating || Boolean(busyAction)
+  const selectScope = (app: string | null, showOutside = false) => {
+    setFilterApp(app)
+    setStatusFilter(showOutside ? 'unmanaged' : 'all')
+    if (showOutside && sortOrder !== 'name-desc') setSortOrder('name')
+  }
+
+  const libraryProps = {
+    skills: filteredSkills, apps, appLabels, selectedApp: filterApp, loading: loading && !data,
+    onLink: (skill: string, app?: string) => setLinkModal({ open: true, skill, app }),
+    onRename: (skill: string) => setRenameModal({ open: true, skill }),
+    onRemove: handleRemove, onRemoveLink: handlePause, onActivate: handleResume,
+    onInspect: setInspectedSkill, onRevealPath: handleRevealPath
+  }
+
   return (
     <>
       <Layout
+        title={outside ? 'Outside hub' : filterApp ? appLabels[filterApp] || filterApp : 'Skill library'}
+        navigation={
+          <fieldset disabled={busy}>
+            <AppNavigation
+              apps={visibleAppDefinitions}
+              discoveredCounts={discoveredCounts}
+              appStatus={appStatus}
+              selectedApp={filterApp}
+              totalSkills={skills.length}
+              outside={outside}
+              outsideCount={visibleOrphans.length}
+              onSelect={selectScope}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          </fieldset>
+        }
         masterPath={masterPath}
         appIconTheme={settings.appIconTheme}
         onSync={handleSync}
@@ -560,101 +561,66 @@ export default function App() {
           </div>
         ) : null}
 
-        <fieldset disabled={mutating || Boolean(busyAction)} className="min-w-0 flex flex-col gap-4 lg:flex-row lg:items-start">
-          <AppToggleBar
-            apps={visibleAppDefinitions}
-            discoveredCounts={discoveredCounts}
-            appStatus={appStatus}
-            selectedApp={filterApp}
-            totalSkills={skills.length}
-            onSelect={setFilterApp}
-            onToggle={handleToggleApp}
-            onOpenSettings={() => setSettingsOpen(true)}
+        <fieldset disabled={busy} className="library-controls">
+          {!outside && <StatsBar counts={counts} loading={loading && !data}
+            activeFilter={statusFilter} onFilterChange={setStatusFilter} />}
+          <SearchFilter
+            sortOrder={sortOrder}
+            onSortChange={setSortOrder}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            resultCount={filteredSkills.length + filteredOrphans.length}
+            outside={outside}
           />
-
-          <div className="min-w-0 flex-1 space-y-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-3 pb-1 pt-1">
-              <h2 className="library-title min-w-0 break-words">
-                {statusFilter === 'unmanaged' ? 'Unmanaged skills' : filterApp ? `${appLabels[filterApp] || filterApp} skills` : 'Skill library'}
-              </h2>
-              <span className="shrink-0 text-xs text-[var(--muted-foreground)]">
-                {mutating ? 'Saving changes…' : `${apps.length} visible apps`}
-              </span>
+          {filterApp && selectedStatus && (
+            <div className="context-actions">
+              <span>{selectedStatus.active} active · {selectedStatus.inactive} paused · {discoveredCounts[filterApp] || 0} outside hub</span>
+              {selectedStatus.active > 0 && <button type="button" className="quiet-button" onClick={() => handleToggleApp(filterApp, false)}>
+                <CirclePause size={14} /> Pause all
+              </button>}
+              {selectedStatus.inactive > 0 && <button type="button" className="quiet-button" onClick={() => handleToggleApp(filterApp, true)}>
+                <Play size={14} /> Resume all
+              </button>}
             </div>
-            {filterApp && (discoveredCounts[filterApp] || 0) > 0 && <p className="text-xs leading-5 text-[var(--muted-foreground)]">{(appStatus?.[filterApp]?.active || 0) + (appStatus?.[filterApp]?.inactive || 0)} managed skills · {discoveredCounts[filterApp]} installed outside the hub, listed below. Matching names at different source paths are kept separate.</p>}
-            <SearchFilter
-              sortOrder={sortOrder}
-              onSortChange={setSortOrder}
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              viewMode={viewMode}
-              onViewModeChange={setViewMode}
-              resultCount={statusFilter === 'unmanaged' ? filteredOrphans.length : filteredSkills.length + filteredOrphans.length}
-              totalCount={statusFilter === 'unmanaged' ? visibleOrphans.length : skills.length + visibleOrphans.length}
-              hasActiveFilters={hasActiveFilters}
-              onClearFilters={clearFilters}
-            />
-
-            <StatsBar
-              total={data?.total || 0}
-              healthy={counts.healthy}
-              broken={counts.broken}
-              missing={counts.missing}
-              paused={counts.paused}
-              orphans={visibleOrphans.length}
-              unlinked={unlinkedCount}
-              loading={loading && !data}
-              activeFilter={statusFilter}
-              onFilterChange={handleStatusFilterChange}
-            />
-
-            {statusFilter === 'unmanaged' || (!loading && !filteredSkills.length && filteredOrphans.length > 0) ? null : viewMode === 'grid' || (!filteredSkills.length && !loading) ? (
-              <SkillGrid
-                onInspect={setInspectedSkill}
-                skills={filteredSkills}
-                apps={apps}
-                appLabels={appLabels}
-                loading={loading && !data}
-                masterPath={masterPath}
-                onLink={(skill: string) => setLinkModal({ open: true, skill })}
-                onRename={(skill: string) => setRenameModal({ open: true, skill })}
-                onRemove={handleRemove}
-                onRemoveLink={handlePause}
-                onActivate={handleResume}
-                onRevealPath={handleRevealPath}
-                hasActiveFilters={hasActiveFilters}
-                onClearFilters={clearFilters}
-                onImport={() => setImportModalOpen(true)}
-              />
-            ) : (
-              <SkillKanban
-                onInspect={setInspectedSkill}
-                skills={filteredSkills}
-                apps={apps}
-                appLabels={appLabels}
-                loading={loading && !data}
-                masterPath={masterPath}
-                onLink={(skill: string) => setLinkModal({ open: true, skill })}
-                onRename={(skill: string) => setRenameModal({ open: true, skill })}
-                onRemove={handleRemove}
-                onRemoveLink={handlePause}
-                onActivate={handleResume}
-                onRevealPath={handleRevealPath}
-              />
-            )}
-
-            {statusFilter === 'unmanaged' && !filteredOrphans.length && <section className="empty-state"><h2>No unmanaged skills match</h2><p>Choose another app or clear your filters.</p><button className="secondary-button mt-4" onClick={clearFilters}>Clear filters</button></section>}
-            <div ref={orphanSectionRef}>
-              <OrphanSection
-                orphans={filteredOrphans}
-                appLabels={appLabels}
-                onImport={handleImportOrphan}
-                forceExpanded={statusFilter === 'unmanaged' || Boolean(filterApp) || Boolean(searchQuery.trim())}
-                onRevealPath={handleRevealPath}
-              />
+          )}
+          {statusFilter === 'broken' && counts.broken > 0 && (
+            <div className="context-actions">
+              <span>Repair checks every app and leaves existing files in place.</span>
+              <button type="button" className="secondary-button" onClick={handleFix}><Wrench size={14} /> Repair all links</button>
             </div>
-          </div>
+          )}
+          {outside && (
+            <div className="context-actions">
+              <span>Skills installed directly in apps. Read-only skills stay with their provider.</span>
+              <button type="button" className="secondary-button" onClick={handleImportAll}><Download size={14} /> Import from all apps</button>
+            </div>
+          )}
         </fieldset>
+
+        <div ref={results} id="library-results" key={viewMode}>
+          <fieldset disabled={busy} className="min-w-0">
+            {showManaged && (viewMode === 'grid' || (!filteredSkills.length && !loading) ? (
+                <SkillGrid {...libraryProps} onSelectApp={selectScope} hasActiveFilters={hasActiveFilters} onClearFilters={clearFilters}
+                  onImport={() => setImportModalOpen(true)} />
+              ) : <SkillKanban {...libraryProps} />)}
+            {outside && !filteredOrphans.length && !loading && !error && (
+              <section className="empty-state">
+                <h2>{searchQuery ? 'No matching skills outside the hub' : 'No skills outside the hub'}</h2>
+                <button className="secondary-button mt-4" onClick={clearFilters}>View all skills</button>
+              </section>
+            )}
+            <OrphanSection
+              orphans={filteredOrphans}
+              appLabels={appLabels}
+              onImport={handleImportOrphan}
+              standalone={outside}
+              forceExpanded={Boolean(filterApp) || Boolean(searchQuery.trim()) || !filteredSkills.length}
+              onRevealPath={handleRevealPath}
+            />
+          </fieldset>
+        </div>
       </Layout>
 
       <SkillDetailsModal skill={skills.find((skill) => skill.name === inspectedSkill)} appLabels={appLabels} busy={mutating} onClose={() => setInspectedSkill(null)} onReveal={handleRevealPath} onLink={(skill) => { setInspectedSkill(null); setLinkModal({ open: true, skill }) }} onUnlink={handleUnlink} />
@@ -668,6 +634,7 @@ export default function App() {
       <LinkModal
         open={linkModal.open}
         skill={linkModal.skill}
+        preferredApp={linkModal.app}
         apps={apps.filter((app) => !skills.find((skill) => skill.name === linkModal.skill)?.links[app])}
         appLabels={appLabels}
         onClose={() => setLinkModal({ open: false, skill: '' })}
@@ -709,13 +676,9 @@ export default function App() {
         position="bottom-right"
         toastOptions={{
           style: {
-            background:
-              settings.theme === 'dark' ? 'oklch(0.2 0.005 285)' : '#ffffff',
-            border:
-              settings.theme === 'dark'
-                ? '1px solid oklch(0.3 0.005 285)'
-                : '1px solid #d6deea',
-            color: settings.theme === 'dark' ? 'oklch(0.922 0 0)' : '#132033'
+            background: 'var(--popover)',
+            border: '1px solid var(--border)',
+            color: 'var(--foreground)'
           }
         }}
       />

@@ -6,17 +6,18 @@ import { X } from 'lucide-react'
 interface LinkModalProps {
   open: boolean
   skill: string
+  preferredApp?: string
   apps: string[]
   appLabels?: Record<string, string>
   onClose: () => void
   onLink: (skill: string, app: string, alias?: string) => Promise<void>
 }
 
-export function LinkModal({ open, skill, apps, appLabels = {}, onClose, onLink }: LinkModalProps) {
+export function LinkModal({ open, skill, preferredApp, apps, appLabels = {}, onClose, onLink }: LinkModalProps) {
   const [selectedApp, setSelectedApp] = useState(apps[0] || '')
   const [alias, setAlias] = useState('')
 
-  const initialApp = apps[0] || ''
+  const initialApp = preferredApp && apps.includes(preferredApp) ? preferredApp : apps[0] || ''
   useEffect(() => {
     if (open) {
       setSelectedApp(initialApp)
