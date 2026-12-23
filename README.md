@@ -26,7 +26,7 @@ The Electron configuration must be named `electron.vite.config.ts`. The build ve
 - **Import** moves a file or folder into the hub and leaves a link at its original location. Conflicting names are rejected; rename the incoming item to keep both versions.
 - **Link** connects a skill to an app. Existing files or unrelated links are preserved. Optional aliases are retained when a skill is renamed or paused.
 - **Pause** removes the app link and remembers its destination. **Resume** recreates it if that location is available. **Disconnect**, in skill details, forgets the app connection while keeping the source.
-- **Remove** removes managed active links and retains the source under the hub's `.trash` directory, with `entry.json` recording its previous metadata.
+- **Remove** removes managed active links and moves the skill to **Trash**. **Undo** or **Restore** brings it back with its tags and app links.
 - **Check links** reports missing sources and broken destinations. **Repair** can recreate missing links or retarget broken symlinks; it never overwrites a real file or folder.
 - **Settings** controls visible apps, custom app directories, themes and behavior. Hidden apps keep their connections and remain included in background checks and batch operations.
 
@@ -35,6 +35,28 @@ The Electron configuration must be named `electron.vite.config.ts`. The build ve
 Select an app in the sidebar or the table header to filter by that app. Its view includes **Pause all** and **Resume all**. Status counts reflect the search and selected app. Each managed skill has one status, with missing sources taking priority over broken links, then paused links, healthy links and unlinked skills.
 
 In List view, click a skill for details or use its **…** menu to rename or remove it. Select an empty cell to link to that app, or a connection to pause or resume it. Arrow keys move between connections. Narrow windows show connected apps and a **+** button. The **…** menu beside **Import skill** contains repair and bulk import actions.
+
+Select a skill to read its rendered instructions, browse its files or edit `SKILL.md`. Previews block raw HTML and remote images, and AllSkills never runs a skill's scripts. Saving keeps the previous version in Trash, and stops if the file changed on disk since you opened it.
+
+**Needs review** lists skills with content problems, such as invalid frontmatter, a missing description or a mention of a file that isn't there. This is separate from link status: a skill can have healthy links and still need review.
+
+### Profiles and tags
+
+A profile is a set of skills for the apps you choose. Switching to it turns those skills on and pauses every other hub skill in those apps; other apps and skills outside the hub are left alone. You see the changes before they are made, and can switch back. Skills tagged **Always on** are never paused by a profile. New skills do not join profiles automatically. A profile shows as modified when you change its links by hand; update it to match, or reapply it.
+
+The menu bar item switches profiles, switches back and pauses everything, including when the window is closed. Hide it, or start AllSkills at login, in **Settings**.
+
+### Duplicates
+
+**Find duplicates** (in the **…** menu) finds skills installed as separate copies. Combining keeps one copy in the hub, replaces the others with links, and moves the replaced copies to Trash. Every app keeps the skills it had. Copies with different contents are never combined automatically: compare them and choose one. Plugin copies and the shared `~/.agents/skills` folder are not changed.
+
+### Context cost
+
+**Context cost** estimates how much of each app's context goes to skill names and descriptions, at about four characters per token. It includes skills outside the hub, but not skills from Claude plugins.
+
+### GitHub
+
+**Install from GitHub** accepts a link to a public repository, a folder inside it or a `SKILL.md` file. You review the files before anything is installed. **GitHub updates** checks only when you ask, and compares each skill's own folder. If you have edited a skill, you can replace it, keep both or skip the update; a replaced version goes to Trash. Private repositories are not supported, and GitHub limits how often you can check without signing in.
 
 ## Antigravity skills
 
@@ -52,7 +74,7 @@ Project-specific `.agents/skills` and legacy `.agent/skills` folders remain scop
 
 The hub contains `manifest.json`, skill sources and optional `.trash` recovery folders. Each manifest update keeps the previous valid version in `manifest.json.bak` and commits through a temporary file. Invalid manifests produce a visible error and are preserved.
 
-To recover a removed skill, find its source next to `entry.json` in `.trash`, copy the source to a temporary directory outside the hub, then import that copy. Reconnect apps using the recorded metadata as a reference. Keep the recovery copy until the imported skill is verified. There is no automatic trash expiry.
+Open **Trash** to restore removed skills, earlier versions and replaced copies, or to delete them permanently. If an app link's location is now occupied, that link comes back paused. If the skill's name is taken, you choose another. Items stay until you delete them unless you set an expiry of 30 or 90 days in **Settings**.
 
 To repair a damaged manifest, quit AllSkills, preserve the damaged file separately, inspect `manifest.json.bak`, and restore a valid manifest whose entries match the actual hub contents. A manifest backup contains metadata, not copies of your skill files. Keep independent backups of the hub.
 

@@ -42,6 +42,7 @@ export function SearchFilter({
           <option value="name-desc">Name Z–A</option>
           {!outside && <option value="connections">Most connections</option>}
           {!outside && <option value="attention">Needs attention</option>}
+          <option value="cost">Context cost</option>
         </select>
         <ChevronDown size={14} aria-hidden="true" />
       </label>

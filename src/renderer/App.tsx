@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Toaster, toast } from 'sonner'
-import { AlertTriangle, CirclePause, Play, RotateCw, Wrench, Download } from 'lucide-react'
+import { AlertTriangle, CirclePause, CopyCheck, Gauge, Play, RotateCw, Wrench, Download } from 'lucide-react'
 import { useSkills, isDesktop } from './hooks/useSkills'
 import { useSettings } from './hooks/useSettings'
 import { Layout } from './components/Layout'
@@ -16,12 +16,21 @@ import { RenameModal } from './components/RenameModal'
 import { HubSetupModal } from './components/HubSetupModal'
 import { SettingsModal } from './components/SettingsModal'
 import { SkillDetailsModal } from './components/SkillDetailsModal'
+import { TrashModal, reportRestore } from './components/TrashModal'
+import { DuplicatesModal } from './components/DuplicatesModal'
+import { ProfileEditModal, ProfileSwitchModal, reportPlan } from './components/ProfileModals'
+import { TagModal } from './components/TagModal'
+import { CostModal } from './components/CostModal'
+import { InstallModal, UpdatesModal } from './components/GitHubModal'
+import { tagLabel } from './components/TagEditor'
+import { appCosts, FAVORITE, formatTokens, message } from './lib/library'
 import { filterLibrary, type SortOrder, type StatusFilter } from './lib/skill-filters'
 import type { BatchResult, SkillInfo } from './lib/types'
 import type { AppSettings, AppSettingsPatch } from './lib/types'
 
 export type ViewMode = 'grid' | 'kanban'
 export type { StatusFilter } from './lib/skill-filters'
+type Tool = { type: 'trash' | 'duplicates' | 'install' | 'updates' | 'cost' } | { type: 'profile' | 'switch'; id: string | null } | { type: 'tag'; tag?: string }
 const EMPTY_SKILLS: SkillInfo[] = []
 
 function reportBatch(result: BatchResult, verb: string) {
@@ -33,6 +42,8 @@ function reportBatch(result: BatchResult, verb: string) {
 export default function App() {
   const {
     data,
+    library,
+    changeLibrary,
     appStatus,
     masterPath,
     apps: backendApps,
@@ -69,6 +80,8 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('')
   const [sortOrder, setSortOrder] = useState<SortOrder>('name')
   const [inspectedSkill, setInspectedSkill] = useState<string | null>(null)
+  const [tool, setTool] = useState<Tool | null>(null)
+  const [filterTag, setFilterTag] = useState<string | null>(null)
   const [filterApp, setFilterApp] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [importModalOpen, setImportModalOpen] = useState(false)
@@ -153,21 +166,31 @@ export default function App() {
     counts[skill.app] = (counts[skill.app] || 0) + 1
     return counts
   }, {}), [visibleOrphans])
+  const tags = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const skill of skills) for (const tag of skill.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1)
+    const rank = (tag: string) => tag === FAVORITE ? 0 : 1
+    return [...counts].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+  }, [skills])
+  const tagNames = useMemo(() => tags.map(([tag]) => tag), [tags])
+  useEffect(() => { if (filterTag && !tagNames.includes(filterTag)) setFilterTag(null) }, [filterTag, tagNames])
+  const selectedCost = useMemo(() => filterApp ? appCosts(skills, visibleOrphans, [filterApp])[0]?.total || 0 : 0, [skills, visibleOrphans, filterApp])
   const outside = statusFilter === 'unmanaged'
   const { filteredSkills, filteredOrphans, counts } = useMemo(() => filterLibrary(skills, visibleOrphans, {
-    query: searchQuery, app: filterApp, status: statusFilter, visibleApps: visibleAppSet, labels: appLabels, sort: sortOrder
-  }), [skills, visibleOrphans, searchQuery, filterApp, statusFilter, visibleAppSet, appLabels, sortOrder])
+    query: searchQuery, tag: filterTag, app: filterApp, status: statusFilter, visibleApps: visibleAppSet, labels: appLabels, sort: sortOrder
+  }), [skills, visibleOrphans, searchQuery, filterTag, filterApp, statusFilter, visibleAppSet, appLabels, sortOrder])
 
   useEffect(() => {
     results.current?.scrollTo(0, 0)
-  }, [filterApp, searchQuery, statusFilter, sortOrder, viewMode])
+  }, [filterApp, filterTag, searchQuery, statusFilter, sortOrder, viewMode])
 
   const hasActiveFilters =
-    Boolean(searchQuery.trim()) || Boolean(filterApp) || statusFilter !== 'all'
+    Boolean(searchQuery.trim()) || Boolean(filterApp) || Boolean(filterTag) || statusFilter !== 'all'
 
   const clearFilters = useCallback(() => {
     setSearchQuery('')
     setFilterApp(null)
+    setFilterTag(null)
     setStatusFilter('all')
   }, [])
 
@@ -334,21 +357,38 @@ export default function App() {
     async (skill: string) => {
       if (
         !confirmAction(
-          `Remove '${skill}' and its active app links? Its source will be kept in the hub’s .trash folder for recovery.`
+          `Remove '${skill}' and its active app links? You can restore it from Trash.`
         )
       ) {
         return
       }
 
       try {
-        await removeSkill(skill)
-        toast.success(`Removed '${skill}'. Its source is retained in the hub’s .trash folder.`)
+        const trashId = await removeSkill(skill)
+        toast.success(`Removed '${skill}'`, { duration: 10000, action: { label: 'Undo', onClick: () => {
+          changeLibrary('restoreTrash', trashId).then((result) => reportRestore(result, appLabels), (error) => toast.error(message(error)))
+        } } })
       } catch (e: any) {
         toast.error(e.message || 'Remove failed')
       }
     },
-    [confirmAction, removeSkill]
+    [confirmAction, removeSkill, changeLibrary, appLabels]
   )
+
+  const handleToggleFavorite = useCallback(async (skill: SkillInfo) => {
+    const remove = skill.tags?.includes(FAVORITE)
+    try { await changeLibrary('updateTags', [skill.name], remove ? [] : [FAVORITE], remove ? [FAVORITE] : []) }
+    catch (error) { toast.error(message(error)) }
+  }, [changeLibrary])
+
+  const handleSwitchBack = useCallback(async () => {
+    try { reportPlan(await changeLibrary('switchBack'), 'Previous setup') } catch (error) { toast.error(message(error)) }
+  }, [changeLibrary])
+
+  const handlePauseAll = useCallback(async () => {
+    if (!confirmAction('Pause every hub skill in every app, including hidden apps? You can switch back afterward.')) return
+    try { reportPlan(await changeLibrary('pauseEverything'), 'Everything', () => { void handleSwitchBack() }) } catch (error) { toast.error(message(error)) }
+  }, [changeLibrary, confirmAction, handleSwitchBack])
 
   const handleSaveSettings = useCallback(
     async (nextSettings: AppSettings) => {
@@ -359,7 +399,10 @@ export default function App() {
         autoRefresh: nextSettings.autoRefresh,
         confirmDestructiveActions: nextSettings.confirmDestructiveActions,
         hiddenAppIds: nextSettings.hiddenAppIds,
-        customApps: nextSettings.customApps
+        customApps: nextSettings.customApps,
+        showMenuBar: nextSettings.showMenuBar,
+        launchAtLogin: nextSettings.launchAtLogin,
+        trashRetentionDays: nextSettings.trashRetentionDays
       }
 
       if (settings.hubPathSource !== 'env') {
@@ -494,11 +537,19 @@ export default function App() {
   const busy = mutating || Boolean(busyAction)
   const selectScope = useCallback((app: string | null, showOutside = false) => {
     setFilterApp(app)
+    setFilterTag(null)
     setStatusFilter(showOutside ? 'unmanaged' : 'all')
     if (showOutside) {
       setSortOrder((current) => current === 'name-desc' ? current : 'name')
     }
   }, [])
+  const selectTag = useCallback((tag: string | null) => { setFilterApp(null); setStatusFilter('all'); setFilterTag(tag) }, [])
+  const openProfile = useCallback((id: string | null) => setTool({ type: id ? 'switch' : 'profile', id }), [])
+  const openTrash = useCallback(() => setTool({ type: 'trash' }), [])
+  const newTag = useCallback(() => setTool({ type: 'tag' }), [])
+  const closeTool = useCallback(() => setTool(null), [])
+  const toolProfile = tool && 'id' in tool ? library.profiles.find((profile) => profile.id === tool.id) : undefined
+  const toolProps = { appLabels, busy: mutating, changeLibrary, onClose: closeTool }
   const handleOpenLink = useCallback((skill: string, app?: string) => setLinkModal({ open: true, skill, app }), [])
   const handleOpenRename = useCallback((skill: string) => setRenameModal({ open: true, skill }), [])
   const handleOpenImport = useCallback(() => setImportModalOpen(true), [])
@@ -509,13 +560,13 @@ export default function App() {
     onLink: handleOpenLink,
     onRename: handleOpenRename,
     onRemove: handleRemove, onRemoveLink: handlePause, onActivate: handleResume,
-    onInspect: setInspectedSkill, onRevealPath: handleRevealPath
+    onInspect: setInspectedSkill, onRevealPath: handleRevealPath, onToggleFavorite: handleToggleFavorite
   }
 
   return (
     <>
       <Layout
-        title={outside ? 'Outside hub' : filterApp ? appLabels[filterApp] || filterApp : 'Skill library'}
+        title={outside ? 'Outside hub' : filterTag ? tagLabel(filterTag) : filterApp ? appLabels[filterApp] || filterApp : 'Skill library'}
         navigation={
           <fieldset disabled={busy}>
             <AppNavigation
@@ -528,6 +579,8 @@ export default function App() {
               outsideCount={visibleOrphans.length}
               onSelect={selectScope}
               onOpenSettings={handleOpenSettings}
+              library={library} tags={tags} selectedTag={filterTag} onSelectTag={selectTag} onNewTag={newTag} onOpenTrash={openTrash}
+              onOpenProfile={openProfile} onPauseAll={handlePauseAll} onSwitchBack={handleSwitchBack}
             />
           </fieldset>
         }
@@ -537,6 +590,7 @@ export default function App() {
         onFix={handleFix}
         onImportAll={handleImportAll}
         onImport={handleOpenImport}
+        onTool={(type) => setTool({ type })}
         onOpenSettings={handleOpenSettings}
         onRevealHubPath={() => handleRevealPath(masterPath)}
         onCopyHubPath={handleCopyHubPath}
@@ -580,9 +634,18 @@ export default function App() {
             resultCount={filteredSkills.length + filteredOrphans.length}
             outside={outside}
           />
+          {filterTag && (
+            <div className="context-actions">
+              <span>Skills tagged {tagLabel(filterTag)}</span>
+              <button type="button" className="quiet-button" onClick={() => setTool({ type: 'tag', tag: filterTag })}>Choose skills</button>
+            </div>
+          )}
           {filterApp && selectedStatus && (
             <div className="context-actions">
               <span>{selectedStatus.active} active · {selectedStatus.inactive} paused · {discoveredCounts[filterApp] || 0} outside hub</span>
+              {selectedCost > 0 && <button type="button" className="quiet-button" onClick={() => setTool({ type: 'cost' })} title="Estimated tokens this app loads up front for its skills">
+                <Gauge size={14} /> {formatTokens(selectedCost)} tokens
+              </button>}
               {selectedStatus.active > 0 && <button type="button" className="quiet-button" onClick={() => handleToggleApp(filterApp, false)}>
                 <CirclePause size={14} /> Pause all
               </button>}
@@ -600,6 +663,7 @@ export default function App() {
           {outside && (
             <div className="context-actions">
               <span>Skills installed directly in apps. Read-only skills stay with their provider.</span>
+              <button type="button" className="secondary-button" onClick={() => setTool({ type: 'duplicates' })}><CopyCheck size={14} /> Find duplicates</button>
               <button type="button" className="secondary-button" onClick={handleImportAll}><Download size={14} /> Import from all apps</button>
             </div>
           )}
@@ -629,8 +693,18 @@ export default function App() {
         </div>
       </Layout>
 
-      <SkillDetailsModal skill={skills.find((skill) => skill.name === inspectedSkill)} appLabels={appLabels} busy={mutating} onClose={() => setInspectedSkill(null)} onReveal={handleRevealPath} onLink={(skill) => { setInspectedSkill(null); setLinkModal({ open: true, skill }) }} onUnlink={handleUnlink} />
+      <SkillDetailsModal skill={skills.find((skill) => skill.name === inspectedSkill)} appLabels={appLabels} allTags={tagNames} busy={mutating} changeLibrary={changeLibrary} onClose={() => setInspectedSkill(null)} onReveal={handleRevealPath} onLink={(skill) => { setInspectedSkill(null); setLinkModal({ open: true, skill }) }} onUnlink={handleUnlink} />
+      {tool?.type === 'trash' && <TrashModal {...toolProps} />}
+      {tool?.type === 'duplicates' && <DuplicatesModal {...toolProps} />}
+      {tool?.type === 'install' && <InstallModal {...toolProps} apps={apps} />}
+      {tool?.type === 'updates' && <UpdatesModal {...toolProps} tracked={skills.filter((skill) => skill.origin).length} />}
+      {tool?.type === 'cost' && <CostModal skills={skills} outside={visibleOrphans} apps={apps} appLabels={appLabels} initialApp={filterApp} onClose={closeTool} />}
+      {tool?.type === 'tag' && <TagModal {...toolProps} tag={tool.tag} skills={skills} />}
+      {tool?.type === 'profile' && <ProfileEditModal key={tool.id} {...toolProps} profile={toolProfile} apps={apps} skills={skills} tags={tagNames} />}
+      {tool?.type === 'switch' && toolProfile && <ProfileSwitchModal {...toolProps} profile={toolProfile} active={library.activeProfile === toolProfile.id} modified={library.modified}
+        onEdit={() => setTool({ type: 'profile', id: toolProfile.id })} onUndo={handleSwitchBack} />}
       <ImportModal
+        onGitHub={() => { setImportModalOpen(false); setTool({ type: 'install' }) }}
         open={importModalOpen}
         onClose={() => setImportModalOpen(false)}
         onImport={handleImport}

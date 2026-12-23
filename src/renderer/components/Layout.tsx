@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Copy, Download, FolderOpen, Loader2, Menu, Plus, RefreshCw, Settings, Wrench
+  Copy, CopyCheck, Download, FolderOpen, Gauge, GitBranch, RotateCw, Loader2, Menu, Plus, RefreshCw, Settings, Wrench
 } from 'lucide-react'
 import allSkillsLogo from '../assets/allskills-logo.png'
 import allSkillsLogoLight from '../assets/allskills-logo-light.png'
@@ -17,6 +17,7 @@ interface LayoutProps {
   onFix: () => void
   onImportAll: () => void
   onImport: () => void
+  onTool: (tool: 'install' | 'updates' | 'duplicates' | 'cost') => void
   onOpenSettings: () => void
   onRevealHubPath: () => void
   onCopyHubPath: () => void
@@ -27,7 +28,7 @@ interface LayoutProps {
 }
 
 export function Layout({
-  children, navigation, title, masterPath, appIconTheme, onSync, onFix, onImportAll, onImport,
+  children, navigation, title, masterPath, appIconTheme, onSync, onFix, onImportAll, onImport, onTool,
   onOpenSettings, onRevealHubPath, onCopyHubPath, busyAction, lastUpdated, preview, refreshing
 }: LayoutProps) {
   const [showNav, setShowNav] = useState(false)
@@ -96,6 +97,11 @@ export function Layout({
               <span>Import skill</span>
             </button>
             <ActionMenu label="Library actions">
+              <button type="button" onClick={() => onTool('install')}><GitBranch size={15} />Install from GitHub</button>
+              <button type="button" onClick={() => onTool('updates')}><RotateCw size={15} />GitHub updates</button>
+              <button type="button" onClick={() => onTool('duplicates')}><CopyCheck size={15} />Find duplicates</button>
+              <button type="button" onClick={() => onTool('cost')}><Gauge size={15} />Context cost</button>
+              <hr />
               <button type="button" onClick={onFix}><Wrench size={15} />Repair broken links</button>
               <button type="button" onClick={onImportAll}><Download size={15} />Import unmanaged from all apps</button>
             </ActionMenu>

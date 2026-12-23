@@ -318,6 +318,9 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 }
 
 .modal-content > .modal-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   margin-right: calc(0px - var(--modal-gutter));
   margin-bottom: calc(0px - var(--modal-gutter));
   margin-left: calc(0px - var(--modal-gutter));

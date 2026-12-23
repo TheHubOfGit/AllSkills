@@ -1,131 +1,161 @@
-import { Copy, FolderOpen, Link2, X } from 'lucide-react'
+import { Copy, FolderOpen, Link2, Pencil, X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import type { SkillInfo } from '../lib/types'
+import type { SkillFiles, SkillInfo } from '../lib/types'
+import { formatTokens, message, plural, readLibrary, tokens, type LibraryCall } from '../lib/library'
 import { AppIcon } from './AppIcon'
+import { FileBrowser } from './FileBrowser'
+import { IssueList } from './Dialog'
 import { Modal } from './Modal'
+import { TagEditor } from './TagEditor'
 
-export function SkillDetailsModal({ skill, appLabels, busy, onClose, onReveal, onLink, onUnlink }: {
-  skill?: SkillInfo; appLabels: Record<string, string>; busy: boolean; onClose: () => void
-  onReveal: (path: string) => void; onLink: (name: string) => void; onUnlink: (name: string, app: string) => void
-}) {
-  if (!skill) return null
+const Markdown = lazy(() => import('./Markdown'))
+type Tab = 'overview' | 'instructions' | 'files'
+
+interface Props {
+  skill?: SkillInfo; appLabels: Record<string, string>; allTags: string[]; busy: boolean; changeLibrary: LibraryCall
+  onClose: () => void; onReveal: (path: string) => void; onLink: (name: string) => void; onUnlink: (name: string, app: string) => void
+}
+
+export function SkillDetailsModal(props: Props) {
+  return props.skill ? <Details key={props.skill.id || props.skill.name} {...props} skill={props.skill} /> : null
+}
+
+function Details({ skill, appLabels, allTags, busy, changeLibrary, onClose, onReveal, onLink, onUnlink }: Props & { skill: SkillInfo }) {
+  const [tab, setTab] = useState<Tab>('overview')
+  const [content, setContent] = useState<SkillFiles | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [file, setFile] = useState<string | null>(null)
+  const [draft, setDraft] = useState<{ text: string; hash: string } | null>(null)
   const connections = [...new Set([...Object.keys(skill.links), ...skill.inactive])]
   const source = skill.hubPath || skill.path
+  const dirty = draft !== null && draft.text !== content?.markdown?.content
 
+  const load = useCallback(async () => {
+    try { setContent(await readLibrary('files', skill.name)); setError(null) }
+    catch (reason) { setError(message(reason)) }
+  }, [skill.name])
+  useEffect(() => { if (tab !== 'overview' && !content && !error) void load() }, [tab, content, error, load])
+
+  const discard = () => !dirty || window.confirm('Discard your unsaved changes to this skill?')
+  const close = () => { if (discard()) onClose() }
+  const openFile = (path: string) => { if (discard()) { setDraft(null); setFile(path); setTab('files') } }
+
+  async function save() {
+    if (!draft) return
+    try {
+      const saved = await changeLibrary('saveMarkdown', skill.name, draft.text, draft.hash)
+      setContent((current) => current && { ...current, markdown: saved })
+      setDraft(null)
+      setError(null)
+      toast.success('Saved. The previous version is in Trash.')
+    } catch (reason) { setError(message(reason)) }
+  }
+
+  async function changeTags(add: string[], remove: string[]) {
+    try { await changeLibrary('updateTags', [skill.name], add, remove) } catch (reason) { toast.error(message(reason)) }
+  }
+
+  async function openExternally(path: string) {
+    try {
+      const { revealed } = await readLibrary('openFile', skill.name, path)
+      if (revealed) toast.info('Shown in its folder. Files that could run are not opened directly.')
+    } catch (reason) { toast.error(message(reason)) }
+  }
+
+  const activeApps = Object.keys(skill.links).map((app) => appLabels[app] || app)
   return (
-    <Modal open title={`${skill.name} details`} busy={busy} onClose={onClose}>
+    <Modal open wide title={`${skill.name} details`} busy={busy} onClose={close}>
       <div className="modal-content">
-        <div className="modal-header">
-          <div className="min-w-0">
-            <p className="mb-1.5 text-xs font-medium text-[var(--muted-foreground)]">
-              {skill.type === 'file' ? 'File skill' : 'Directory skill'}
-            </p>
-            <h2 className="modal-title break-words">{skill.name}</h2>
+        <div className="modal-header details-header">
+          <div>
+            <h2 className="modal-title">{skill.name}</h2>
+            {skill.origin && <p className="modal-description">
+              From <a className="text-link" href={`https://github.com/${skill.origin.repo}`} target="_blank" rel="noreferrer">{skill.origin.repo}</a>
+              {skill.origin.commit && <> at {skill.origin.commit.slice(0, 7)}</>}
+            </p>}
           </div>
-          <button
-            type="button"
-            className="icon-button text-[var(--muted-foreground)]"
-            aria-label="Close skill details"
-            onClick={onClose}
-            disabled={busy}
-          >
+          <button type="button" className="icon-button text-[var(--muted-foreground)]" aria-label="Close skill details" onClick={close} disabled={busy}>
             <X size={18} aria-hidden="true" />
           </button>
         </div>
 
-        {skill.sourceMissing && (
-          <p className="form-error mb-4" role="status">
-            The source is missing. Restore it at the path below, then refresh. Its links and settings have been retained.
-          </p>
-        )}
-        <p className="mb-6 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--muted-foreground)]">
-          {skill.description || 'No description found in this skill.'}
-        </p>
+        <div className="stat-filters details-tabs" role="group" aria-label="Skill details">
+          {(['overview', 'instructions', 'files'] as const).map((id) => (
+            <button key={id} type="button" className="stat-filter capitalize" aria-pressed={tab === id} disabled={id !== 'overview' && skill.sourceMissing}
+              onClick={() => { if (id === tab || !discard()) return; setDraft(null); setError(null); setTab(id) }}>{id}</button>
+          ))}
+        </div>
 
-        <h3 className="mb-2 text-sm font-semibold">Source location</h3>
-        <div className="mb-6 flex flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--modal-panel)] p-3">
-          <code className="min-w-0 flex-1 basis-48 break-all font-mono text-xs leading-5 text-[var(--muted-foreground)]">
-            {source}
-          </code>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Copy source path"
-              title="Copy source path"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(source)
-                  toast.success('Source path copied')
-                } catch {
-                  toast.error('Unable to copy the source path')
-                }
-              }}
-            >
-              <Copy size={16} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Reveal source location"
-              title="Reveal source location"
-              onClick={() => onReveal(source)}
-            >
-              <FolderOpen size={16} aria-hidden="true" />
-            </button>
+        {tab === 'overview' && <>
+          {skill.sourceMissing && <p className="form-error mb-4" role="status">The source is missing. Restore it at the path below, then refresh. Its links and settings have been retained.</p>}
+          <p className="details-description">{skill.description || 'No description found in this skill.'}</p>
+          <IssueList issues={skill.issues || []} />
+
+          <h3 className="tool-heading">Tags</h3>
+          <TagEditor tags={skill.tags || []} suggestions={allTags} disabled={busy} onChange={changeTags} />
+
+          <h3 className="tool-heading">Context cost</h3>
+          <dl className="cost-pair">
+            <div><dt>Always loaded in each connected app</dt><dd>{formatTokens(tokens(skill.listedChars || 0))} tokens</dd></div>
+            <div><dt>Loaded when used</dt><dd>{formatTokens(tokens(skill.fullChars || 0))} tokens</dd></div>
+          </dl>
+
+          <h3 className="tool-heading">Source location</h3>
+          <div className="path-row">
+            <code>{source}</code>
+            <button type="button" className="icon-button" aria-label="Copy source path" title="Copy source path" onClick={async () => {
+              try { await navigator.clipboard.writeText(source); toast.success('Source path copied') } catch { toast.error('Unable to copy the source path') }
+            }}><Copy size={16} aria-hidden="true" /></button>
+            <button type="button" className="icon-button" aria-label="Reveal source location" title="Reveal source location" onClick={() => onReveal(source)}><FolderOpen size={16} aria-hidden="true" /></button>
           </div>
-        </div>
 
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold">App connections</h3>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={busy || skill.sourceMissing}
-            onClick={() => onLink(skill.name)}
-          >
-            <Link2 size={16} aria-hidden="true" />
-            Link to app
-          </button>
-        </div>
-        {connections.length ? (
-          <ul className="divide-y divide-[var(--border-subtle)]">
-            {connections.map((app) => {
-              const label = appLabels[app] || app
-              const link = skill.links[app]
-              const paused = skill.inactive.includes(app)
-              const status = paused ? 'Paused' : link?.healthy ? 'Healthy' : 'Broken link'
-              const statusClass = paused ? 'status-warning' : link?.healthy ? 'status-success' : 'status-danger'
+          <div className="tool-heading-row">
+            <h3 className="tool-heading">App connections</h3>
+            <button type="button" className="secondary-button" disabled={busy || skill.sourceMissing} onClick={() => onLink(skill.name)}><Link2 size={16} aria-hidden="true" />Link to app</button>
+          </div>
+          {connections.length ? (
+            <ul className="tool-list">
+              {connections.map((app) => {
+                const label = appLabels[app] || app
+                const link = skill.links[app]
+                const state = !link ? 'paused' : link.healthy ? 'healthy' : 'broken'
+                return (
+                  <li key={app}>
+                    <AppIcon appId={app} label={label} size={18} />
+                    <div><strong>{label}</strong>{link?.path && <code>{link.path}</code>}</div>
+                    <span className="skill-status" data-state={state}>{state === 'paused' ? 'Paused' : state === 'healthy' ? 'Healthy' : 'Broken link'}</span>
+                    <button type="button" className="secondary-button" disabled={busy} onClick={() => onUnlink(skill.name, app)}>Disconnect</button>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : <p className="tool-note">No app connections yet.</p>}
+        </>}
 
-              return (
-                <li key={app} className="flex flex-wrap items-start gap-3 py-4">
-                  <AppIcon appId={app} label={label} size={18} className="mt-1" />
-                  <div className="min-w-0 flex-1 basis-40">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="break-words text-sm font-medium">{label}</p>
-                      <span className={`status-text ${statusClass}`}>{status}</span>
-                    </div>
-                    {link?.path && (
-                      <p className="mt-1.5 break-all font-mono text-xs leading-5 text-[var(--muted-foreground)]">
-                        {link.path}
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className="secondary-button shrink-0"
-                    disabled={busy}
-                    onClick={() => onUnlink(skill.name, app)}
-                  >
-                    Disconnect
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        ) : (
-          <p className="py-4 text-sm leading-6 text-[var(--muted-foreground)]">No app connections yet.</p>
-        )}
+        {error && <p role="alert" className="form-error mb-4">{error}</p>}
+        {tab !== 'overview' && !content && !error && <p className="tool-note" role="status">Loading…</p>}
+
+        {tab === 'instructions' && content && (!content.markdown
+          ? <p className="tool-note">This skill has no SKILL.md file.</p>
+          : draft ? <>
+            <p className="tool-note">{activeApps.length ? `Saving changes this skill right away in ${activeApps.join(', ')}.` : 'This skill is not on in any app.'}</p>
+            <textarea className="form-control code-editor" aria-label="SKILL.md" spellCheck={false} value={draft.text} disabled={busy}
+              onChange={(event) => setDraft({ ...draft, text: event.target.value })} />
+            <div className="modal-footer">
+              <button type="button" className="secondary-button" disabled={busy} onClick={() => { if (discard()) { setDraft(null); setError(null); void load() } }}>Cancel</button>
+              <button type="button" className="primary-button" disabled={busy || !dirty} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
+            </div>
+          </> : <>
+            <div className="tool-heading-row">
+              <span className="tool-note">{content.markdown.path} · {plural(content.markdown.content.split('\n').length, 'line')}</span>
+              <button type="button" className="secondary-button" disabled={content.markdown.truncated} onClick={() => setDraft({ text: content.markdown!.content, hash: content.markdown!.hash })}><Pencil size={15} />Edit</button>
+            </div>
+            <Suspense fallback={<p className="tool-note">Loading…</p>}><Markdown content={content.markdown.content} onOpenFile={openFile} /></Suspense>
+          </>)}
+
+        {tab === 'files' && content && <FileBrowser files={content.files} truncated={content.truncated} selected={file} onSelect={setFile}
+          load={(path) => readLibrary('readFile', skill.name, path)} onOpen={openExternally} />}
       </div>
     </Modal>
   )

@@ -1,7 +1,7 @@
-import { AlertCircle, Check, ChevronLeft, ChevronRight, CirclePause, FileText, Folder, Minus, Plus } from 'lucide-react'
+import { AlertCircle, AlertTriangle, Star, Check, ChevronLeft, ChevronRight, CirclePause, FileText, Folder, Minus, Plus } from 'lucide-react'
 import { memo, useMemo, useState, type KeyboardEvent } from 'react'
 import type { SkillInfo } from '../lib/types'
-import { skillState, type SkillStatus } from '../lib/skill-filters'
+import { needsReview, skillState, type SkillStatus } from '../lib/skill-filters'
 import { AppIcon, SkillConnectionArtwork } from './AppIcon'
 import { SkillActions, type SkillActionProps } from './SkillActions'
 
@@ -91,7 +91,9 @@ const SkillRow = memo(function SkillRow(props: SkillRowProps) {
           title={skill.name + '\n' + (skill.description || skill.path)} aria-label={`View ${skill.name}`}>
           <span className="skill-symbol" data-file={skill.type === 'file'}><Icon size={17} /></span>
           <span className="min-w-0">
-            <strong className="block truncate">{skill.name}</strong>
+            <strong className="block truncate">{skill.name}
+              {skill.tags?.includes('favorite') && <Star size={13} className="name-mark" fill="currentColor" aria-label="Favorite" />}
+              {needsReview(skill) && <AlertTriangle size={13} className="name-mark warning" aria-label="Needs review" />}</strong>
             <span className="block truncate">{skill.description || skill.path}</span>
           </span>
         </button>
@@ -109,13 +111,13 @@ const SkillRow = memo(function SkillRow(props: SkillRowProps) {
       <td className="status-cell">
         <span className="skill-status" data-state={status}>{status === 'paused' && links ? 'Some paused' : statusLabels[status]}</span>
       </td>
-      <td className="actions-cell"><SkillActions skill={skill} onLink={props.onLink} onRename={props.onRename} onRemove={props.onRemove} onRevealPath={props.onRevealPath} /></td>
+      <td className="actions-cell"><SkillActions skill={skill} onLink={props.onLink} onRename={props.onRename} onRemove={props.onRemove} onRevealPath={props.onRevealPath} onToggleFavorite={props.onToggleFavorite} /></td>
     </tr>
   )
 })
 
 export const SkillGrid = memo(function SkillGrid(props: SkillGridProps) {
-  const { skills, apps, selectedApp, appLabels, loading, onLink, onRename, onRemove, onRevealPath, onRemoveLink, onActivate,
+  const { skills, apps, selectedApp, appLabels, loading, onLink, onRename, onRemove, onRevealPath, onToggleFavorite, onRemoveLink, onActivate,
     hasActiveFilters, onClearFilters, onImport, onInspect, onSelectApp } = props
   const [page, setPage] = useState(0)
   const signature = useMemo(() => skills.map((skill) => skill.name).join('\0'), [skills])
@@ -192,6 +194,7 @@ export const SkillGrid = memo(function SkillGrid(props: SkillGridProps) {
               onRename={onRename}
               onRemove={onRemove}
               onRevealPath={onRevealPath}
+              onToggleFavorite={onToggleFavorite}
               onRemoveLink={onRemoveLink}
               onActivate={onActivate}
               onInspect={onInspect}

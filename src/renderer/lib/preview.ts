@@ -1,4 +1,4 @@
-import type { SkillsData } from './types'
+import type { LibraryState, SkillsData } from './types'
 
 export const previewSkills: SkillsData = {
           skills: [
@@ -26,3 +26,19 @@ export const previewSkills: SkillsData = {
 
 for (const skill of previewSkills.skills) skill.hubPath = `~/.allskills/${skill.path.replace(/\/$/, '')}`
 previewSkills.healthy = previewSkills.skills.reduce((count, skill) => count + Object.values(skill.links).filter((link) => link.healthy).length, 0)
+
+for (const skill of previewSkills.skills) {
+  skill.tags = ['code-review', 'debugging'].includes(skill.name) ? ['favorite', 'engineering'] : skill.name === 'documentation' ? ['writing'] : []
+  skill.listedChars = skill.name.length + skill.description.length
+  skill.fullChars = 5200
+  skill.issues = skill.name === 'api-design' ? [{ severity: 'warning', code: 'reference-missing', message: "The instructions mention files that aren't in the skill: references/style.md." }] : []
+}
+for (const skill of previewSkills.orphanDetails) skill.listedChars = skill.name.length + (skill.description?.length || 0)
+
+export const previewLibrary: LibraryState = {
+  profiles: [
+    { id: 'engineering', name: 'Engineering', apps: ['claude', 'cursor'], links: 7, skills: 5 },
+    { id: 'writing', name: 'Writing', apps: ['claude'], links: 1, skills: 1 }
+  ],
+  activeProfile: 'engineering', modified: false, previous: null, trashCount: 2
+}

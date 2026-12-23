@@ -3,7 +3,9 @@ import { join } from 'path'
 import { watch, type FSWatcher } from 'chokidar'
 import { registerIpcHandlers } from './ipc'
 import { getAllAppSkillDirs, getMasterPath } from './core/config'
-import { getAppSettings } from './settings'
+import { applyTrashRetention, getAppSettings } from './settings'
+import { clearStaging } from './core/github'
+import { refreshTray, updateTray } from './tray'
 import { applyRuntimeAppIcon, resolveRuntimeIconPath } from './app-icon'
 
 let mainWindow: BrowserWindow | null = null
@@ -40,10 +42,6 @@ function createWindow(): void {
   })
 
   mainWindow.on('closed', () => {
-    if (watcherDebounceTimer) {
-      clearTimeout(watcherDebounceTimer)
-      watcherDebounceTimer = null
-    }
     mainWindow = null
   })
 
@@ -70,16 +68,33 @@ function createWindow(): void {
 
 const hasInstanceLock = app.requestSingleInstanceLock()
 if (!hasInstanceLock) app.quit()
-app.on('second-instance', () => {
-  if (mainWindow?.isMinimized()) mainWindow.restore()
-  mainWindow?.show()
-  mainWindow?.focus()
-})
+function showWindow(): void {
+  if (!mainWindow) { createWindow(); return }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+app.on('second-instance', () => { if (app.isReady()) showWindow() })
+
+function notifyRenderer(): void {
+  // The window can close while a change is still settling.
+  if (isQuitting || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+  mainWindow.webContents.send('skills:changed')
+}
+
+function syncTray(): void {
+  updateTray(getAppSettings().showMenuBar, { open: showWindow, quit: () => app.quit(), changed: notifyRenderer })
+}
 
 if (hasInstanceLock) app.whenReady().then(() => {
   app.setName('AllSkills')
-  registerIpcHandlers(() => mainWindow, updateWatchedPaths)
-  createWindow()
+  registerIpcHandlers(() => mainWindow, () => { updateWatchedPaths(); syncTray() })
+  try { clearStaging() } catch (error) { console.error('Unable to clear unfinished downloads:', error) }
+  applyTrashRetention()
+  // Opened at login, the menu bar item is enough until the window is wanted.
+  if (!(process.platform === 'darwin' && getAppSettings().showMenuBar && app.getLoginItemSettings().wasOpenedAtLogin)) createWindow()
+  syncTray()
   startFileWatcher()
 
   app.on('activate', () => {
@@ -122,19 +137,19 @@ app.on('before-quit', async (event) => {
 })
 
 const IGNORED_PATH_RE = /(?:^|[/\\])(?:node_modules|\.git)(?:[/\\]|$)|manifest\.json\..*\.tmp$/
-let watchedTrashDir = ''
+let ignoredDirs: string[] = []
 let watchedPaths = new Set<string>()
 
 function startFileWatcher(): void {
   const masterPath = getMasterPath()
-  watchedTrashDir = join(masterPath, '.trash')
+  ignoredDirs = [join(masterPath, '.trash'), join(masterPath, '.staging')]
   const dirs = [masterPath, ...getAllAppSkillDirs()]
   watchedPaths = new Set(dirs)
 
   fileWatcher = watch(dirs, {
     ignoreInitial: true,
     followSymlinks: false,
-    ignored: (candidate) => candidate.includes(watchedTrashDir) || IGNORED_PATH_RE.test(candidate),
+    ignored: (candidate) => ignoredDirs.some((directory) => candidate.startsWith(directory)) || IGNORED_PATH_RE.test(candidate),
     depth: 4,
     ignorePermissionErrors: true
   })
@@ -143,13 +158,8 @@ function startFileWatcher(): void {
     if (watcherDebounceTimer) clearTimeout(watcherDebounceTimer)
     watcherDebounceTimer = setTimeout(() => {
       watcherDebounceTimer = null
-      // Guard: the debounce can fire between window close and chokidar close.
-      // Without this check we'd call .send() on a destroyed webContents
-      // and crash with "Object has been destroyed".
-      if (isQuitting) return
-      if (!mainWindow || mainWindow.isDestroyed()) return
-      if (mainWindow.webContents.isDestroyed()) return
-      mainWindow.webContents.send('skills:changed')
+      notifyRenderer()
+      if (!isQuitting) refreshTray()
     }, 500)
   }
 
@@ -164,14 +174,12 @@ function startFileWatcher(): void {
 function updateWatchedPaths(): void {
   if (!fileWatcher || isQuitting) return
   const masterPath = getMasterPath()
-  watchedTrashDir = join(masterPath, '.trash')
+  ignoredDirs = [join(masterPath, '.trash'), join(masterPath, '.staging')]
   const next = new Set([masterPath, ...getAllAppSkillDirs()])
   const previous = watchedPaths.size ? watchedPaths : new Set(fileWatcher.getWatched ? Object.keys(fileWatcher.getWatched()) : [])
   const removed = [...previous].filter((directory) => !next.has(directory))
   fileWatcher.add([...next])
   if (removed.length) fileWatcher.unwatch(removed)
   watchedPaths = next
-  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
-    mainWindow.webContents.send('skills:changed')
-  }
+  notifyRenderer()
 }

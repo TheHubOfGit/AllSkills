@@ -7,7 +7,7 @@
 | Filesystem safety | Imports and link creation could replace existing content; failures could leave partial operations. | Collision checks, path validation and an undo journal protect unrelated content and roll back detected failures. |
 | Manifest integrity | Invalid manifests could appear empty, and listing could silently prune missing skills. | Validate before reads/writes, preserve malformed data, back up valid metadata, reject duplicate source ownership, and expose missing sources in the UI. |
 | Skill lifecycle | Renaming files could lose extensions; aliases and original import locations could break. | Preserve extensions and active/paused aliases; track and retarget original source links on rename and hub move. |
-| Removal | Sources were permanently removed. | Keep removed sources and metadata in `.trash` for manual recovery. |
+| Removal | Sources were permanently removed. | Keep removed sources and metadata in `.trash`, with restore, undo and optional expiry in the app. |
 | Link health | Dangling symlinks could throw; mirrored paths and unmanaged entries could be misclassified. | Inspect link locations and all app mirrors, handle dangling paths, and refuse repairs over real files. |
 | Batch operations | Individual failures were swallowed. | Return counts and per-item errors through IPC and surface them in the UI. |
 | Settings and migration | Invalid patches could partially change preferences; moves risked existing destination data. | Validate first, roll back failed path migrations, and require empty hub destinations. Refresh watched directories after configuration changes. |
@@ -24,21 +24,20 @@ The desktop protections follow the relevant [Electron security guidance](https:/
 
 ## Validation
 
-- 59 regression tests cover app configuration, path validation, import/mirror collisions, malformed manifests, missing sources, file renames, paused aliases, retained removals, migrations, rollback after failed manifest writes, batch failure details, search/status behavior, IPC sender validation and Antigravity discovery/compatibility.
+- 84 regression tests cover app configuration, path validation, import/mirror collisions, malformed manifests, missing sources, file renames, paused aliases, retained removals, migrations, rollback after failed manifest writes, batch failure details, search/status behavior, IPC sender validation, Antigravity discovery/compatibility, Trash, editing, duplicates, profiles and GitHub installs and updates (with stubbed network responses).
 - Node/main and renderer TypeScript checks pass.
-- Production build passes, with verified main/preload entries, relative assets and CSP placement. Renderer JavaScript is approximately 366 KB, down from approximately 889 KB before the configuration fix (uncompressed emitted files).
+- Production build passes, with verified main/preload entries, relative assets and CSP placement. The main renderer script is approximately 408 KB uncompressed; Markdown and comparison views load on demand.
 - The built macOS Electron runtime passes an isolated startup smoke test exercising the sandboxed renderer, preload and startup IPC with a fixture skill.
 - Browser checks exercised list/board views, description search, status filters, skill details, dialog errors and focus restoration, light/dark appearance and compact settings. Compact list/board layouts keep horizontal scrolling inside the library rather than the whole page.
 - Existing branding, icon and app-catalog work in the checkout was retained. No installed skill library was used for mutation tests.
 
 ## Remaining improvements
 
-1. Add a recovery screen to browse `.trash`, restore sources and optionally reestablish selected connections. Recovery is currently manual.
-2. Add durable operation journaling and startup recovery for interruptions between filesystem changes and manifest commits. Current rollback handles detected errors within a running process.
-3. Move filesystem scans and large cross-volume copies off the Electron main thread, with progress and cancellation. Current bounded reads and caching reduce repeated work but do not eliminate synchronous I/O.
-4. Run native filesystem and installer validation on Windows and Linux. The macOS smoke test does not establish Windows junction behavior, file-symlink permissions, code signing or packaged installer quality.
-5. Benchmark very large libraries and network filesystems, then consider table virtualization and incremental directory snapshots if measurements justify them.
-6. Extend the native fixture test to full import/pause/rename/remove UI flows and add screenshot/accessibility regression checks in CI. Current interaction checks are manual; backend workflows have fixture-based regression coverage.
+1. Add durable operation journaling and startup recovery for interruptions between filesystem changes and manifest commits. Current rollback handles detected errors within a running process.
+2. Move filesystem scans and large cross-volume copies off the Electron main thread, with progress and cancellation. Current bounded reads and caching reduce repeated work but do not eliminate synchronous I/O.
+3. Run native filesystem and installer validation on Windows and Linux. The macOS smoke test does not establish Windows junction behavior, file-symlink permissions, code signing or packaged installer quality.
+4. Benchmark very large libraries and network filesystems, then consider table virtualization and incremental directory snapshots if measurements justify them.
+5. Extend the native fixture test to full import/pause/rename/remove UI flows and add screenshot/accessibility regression checks in CI. Current interaction checks are manual; backend workflows have fixture-based regression coverage.
 
 New imports record original non-app source links. Old manifests did not retain that information; historical external links cannot all be discovered or retargeted automatically.
 

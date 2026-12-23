@@ -69,6 +69,9 @@ export class FileTransaction {
     this.undo.push(() => fs.unlinkSync(link))
   }
 
+  /** Register cleanup for work done outside the journal's own helpers. */
+  onRollback(undo: () => void): void { this.undo.push(undo) }
+
   rollback(): string[] {
     const failures: string[] = []
     for (let i = this.undo.length - 1; i >= 0; i -= 1) {

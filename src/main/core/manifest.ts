@@ -6,7 +6,34 @@ import { managedPath, validateName } from './safety'
 
 const MANIFEST_VERSION = 1
 
+export interface SkillOrigin {
+  type: 'github'
+  repo: string
+  /** Branch or tag to follow. Empty follows the repository's default branch. */
+  ref: string
+  path: string
+  commit: string
+  /** Git tree hash of the installed folder, so unrelated commits are ignored. */
+  tree: string
+  installedAt: string
+  skippedTree?: string
+}
+
+/** Which skills are on in which apps. Keys are skill IDs. */
+export type Selection = Record<string, string[]>
+
+export interface Profile {
+  id: string
+  name: string
+  apps: string[]
+  skills: Selection
+}
+
 export interface SkillEntry {
+  /** Stable across renames, removal and restore. Added on the next save. */
+  id?: string
+  tags?: string[]
+  origin?: SkillOrigin
   type: string
   path: string
   links: Record<string, string>
@@ -17,6 +44,10 @@ export interface SkillEntry {
 export interface Manifest {
   version: number
   skills: Record<string, SkillEntry>
+  profiles?: Profile[]
+  activeProfile?: string
+  /** State before the last profile switch, for switching back. */
+  previousSelection?: { apps: string[]; skills: Selection; profile?: string }
 }
 
 function manifestPath(): string {
@@ -27,10 +58,56 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+function isSelection(value: unknown): value is Selection {
+  return isRecord(value) && Object.values(value).every(isStringArray)
+}
+
+function validateLibraryMetadata(value: Record<string, unknown>): void {
+  if (value.profiles !== undefined) {
+    if (!Array.isArray(value.profiles)) throw new Error('Invalid profiles.')
+    const ids = new Set<string>()
+    for (const profile of value.profiles) {
+      if (!isRecord(profile) || typeof profile.id !== 'string' || typeof profile.name !== 'string' ||
+        !isStringArray(profile.apps) || !isSelection(profile.skills) || ids.has(profile.id)) {
+        throw new Error('Invalid profile entry.')
+      }
+      ids.add(profile.id)
+    }
+  }
+  if (value.activeProfile !== undefined && typeof value.activeProfile !== 'string') throw new Error('Invalid active profile.')
+  const previous = value.previousSelection
+  if (previous !== undefined && (!isRecord(previous) || !isStringArray(previous.apps) || !isSelection(previous.skills))) {
+    throw new Error('Invalid previous profile selection.')
+  }
+}
+
+function validateEntryMetadata(name: string, entry: Record<string, unknown>, ids: Set<string>): void {
+  if (entry.id !== undefined) {
+    if (typeof entry.id !== 'string' || !entry.id || ids.has(entry.id)) throw new Error(`Invalid or repeated ID for '${name}'.`)
+    ids.add(entry.id)
+  }
+  if (entry.tags !== undefined && !isStringArray(entry.tags)) throw new Error(`Invalid tags for '${name}'.`)
+  const origin = entry.origin
+  if (origin !== undefined && (!isRecord(origin) || origin.type !== 'github' ||
+    [origin.repo, origin.ref, origin.path, origin.commit, origin.tree].some((field) => typeof field !== 'string'))) {
+    throw new Error(`Invalid source information for '${name}'.`)
+  }
+}
+
+export function ensureSkillIds(manifest: Manifest): void {
+  for (const entry of Object.values(manifest.skills)) entry.id ??= randomUUID()
+}
+
 export function validateManifest(value: unknown): asserts value is Manifest {
   if (!isRecord(value) || value.version !== MANIFEST_VERSION || !isRecord(value.skills)) {
     throw new Error('Unsupported or invalid manifest format. Expected version 1 and a skills object.')
   }
+  validateLibraryMetadata(value)
+  const ids = new Set<string>()
   const sources = new Set<string>()
   const activeLinks = new Set<string>()
   for (const [name, entry] of Object.entries(value.skills)) {
@@ -38,6 +115,7 @@ export function validateManifest(value: unknown): asserts value is Manifest {
     if (!isRecord(entry) || !['file', 'directory'].includes(String(entry.type)) || typeof entry.path !== 'string') {
       throw new Error(`Invalid manifest entry for '${name}'.`)
     }
+    validateEntryMetadata(name, entry, ids)
     const source = managedPath('/', entry.path)
     if (sources.has(source)) throw new Error(`Multiple skills reference the same source: '${entry.path}'.`)
     sources.add(source)
@@ -75,6 +153,7 @@ export function loadManifestFile(mp: string): Manifest {
 export function loadManifest(): Manifest { return loadManifestFile(manifestPath()) }
 
 export function saveManifestFile(mp: string, data: Manifest): void {
+  ensureSkillIds(data)
   validateManifest(data)
   fs.ensureDirSync(path.dirname(mp))
   const tmpPath = `${mp}.${randomUUID()}.tmp`

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import type { AppStatus, BatchResult, IpcResult, SkillsData } from '../lib/types'
-import { previewSkills } from '../lib/preview'
+import type { AppStatus, BatchResult, IpcResult, LibraryState, SkillsData } from '../lib/types'
+import { previewLibrary, previewSkills } from '../lib/preview'
+import { EMPTY_LIBRARY, readLibrary, type LibraryCall } from '../lib/library'
 
 export const isDesktop = typeof window !== 'undefined' && Boolean(window.skillManager)
 
@@ -34,6 +35,7 @@ function computeAppStatus(data: SkillsData | null, apps: string[]): Record<strin
 
 export function useSkills() {
   const [data, setData] = useState<SkillsData | null>(null)
+  const [library, setLibrary] = useState<LibraryState>(EMPTY_LIBRARY)
   const [masterPath, setMasterPath] = useState('')
   const [apps, setApps] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
@@ -64,6 +66,7 @@ export function useSkills() {
           refreshConfigAgain.current = false
           if (!isDesktop) {
             setData(previewSkills)
+            setLibrary(previewLibrary)
             if (shouldLoadConfig) {
               setApps(['gemini', 'cursor', 'claude', 'codex', 'copilot', 'openclaw', 'opencode', 'hermes'])
               setMasterPath('~/.allskills')
@@ -88,6 +91,11 @@ export function useSkills() {
             ensureOk(skills)
             if (!skills.data) throw new Error('The app returned an incomplete skill snapshot.')
             setData(skills.data)
+          }
+          if (isDesktop) {
+            const state = await readLibrary('state')
+            if (!mounted.current) return
+            setLibrary(state)
           }
           setError(null)
           setLastUpdated(new Date())
@@ -128,7 +136,8 @@ export function useSkills() {
   const linkSkill = useCallback(async (skill: string, app: string, alias?: string) => { await mutate(() => window.skillManager.linkSkill(skill, app, alias)) }, [mutate])
   const unlinkSkill = useCallback(async (skill: string, app: string) => { await mutate(() => window.skillManager.unlinkSkill(skill, app)) }, [mutate])
   const renameSkill = useCallback(async (oldName: string, newName: string) => { await mutate(() => window.skillManager.renameSkill(oldName, newName)) }, [mutate])
-  const removeSkill = useCallback(async (skill: string) => { await mutate(() => window.skillManager.removeSkill(skill)) }, [mutate])
+  const removeSkill = useCallback(async (skill: string) => (await mutate(() => window.skillManager.removeSkill(skill))).trashId as string, [mutate])
+  const changeLibrary: LibraryCall = useCallback(async (action, ...args) => (await mutate(() => window.skillManager.library(action, ...args))).data, [mutate])
   const pauseApp = useCallback(async (app: string): Promise<BatchResult> => {
     const result = await mutate(() => window.skillManager.deactivateApp(app))
     return { count: result.count ?? 0, failures: result.failures ?? [] }
@@ -155,7 +164,7 @@ export function useSkills() {
     return { fixed: result.fixed ?? 0, remaining: result.remaining ?? 0, missing: result.missing ?? 0, failures: result.failures ?? [] }
   }, [mutate])
 
-  return { data, appStatus, masterPath, apps, loading, refreshing, error, lastUpdated,
+  return { data, library, changeLibrary, appStatus, masterPath, apps, loading, refreshing, error, lastUpdated,
     mutating: pendingCount > 0, refresh, pauseSkillLink, resumeSkillLink, linkSkill,
     unlinkSkill, renameSkill, removeSkill, pauseApp, resumeApp, importSkill, importAllUnmanaged, syncAll, repairAll }
 }

@@ -19,6 +19,7 @@ function loadSettingsFixture(options = {}) {
 
   let customApps = options.customApps || []
   const migrations = []
+  const expired = []
   const builtIns = [
     { id: 'claude', label: 'Claude', primary: '/home/.claude/skills', paths: ['/home/.claude/skills'], source: 'built-in' },
     { id: 'hermes', label: 'Hermes', primary: '/home/.hermes/skills', paths: ['/home/.hermes/skills'], source: 'built-in' }
@@ -52,6 +53,7 @@ function loadSettingsFixture(options = {}) {
   const originalRequire = mod.require.bind(mod)
   mod.require = (request) => {
     if (request === 'electron') return { dialog: {}, shell: {} }
+    if (request === './core/trash') return { expireTrash: (days) => expired.push(days) }
     if (request === './core/config') return configMock
     if (request === './core/operations') return operationsMock
     if (request === './core/store') {
@@ -70,7 +72,7 @@ function loadSettingsFixture(options = {}) {
     return originalRequire(request)
   }
   mod._compile(outputText, filePath)
-  return { settings: mod.exports, migrations }
+  return { settings: mod.exports, migrations, expired }
 }
 
 test('settings default to all catalog apps visible', () => {
@@ -138,4 +140,13 @@ test('malformed settings payloads fail before changing preferences', () => {
     assert.throws(() => settings.updateAppSettings(patch))
     assert.equal(settings.getAppSettings().theme, 'dark')
   }
+})
+
+test('trash is kept indefinitely until a supported retention period is chosen', () => {
+  const { settings, expired } = loadSettingsFixture()
+  assert.equal(settings.getAppSettings().trashRetentionDays, 0)
+  assert.throws(() => settings.updateAppSettings({ trashRetentionDays: 1 }), /retention/)
+  assert.deepEqual(expired, [])
+  assert.equal(settings.updateAppSettings({ trashRetentionDays: 30 }).trashRetentionDays, 30)
+  assert.deepEqual(expired, [30])
 })

@@ -3,7 +3,16 @@ export interface SkillLink {
   healthy: boolean
 }
 
+export interface SkillIssue { severity: 'error' | 'warning' | 'suggestion'; code: string; message: string }
+export interface SkillOrigin { repo: string; ref: string; path: string; commit: string; installedAt: string }
+
 export interface SkillInfo {
+  id?: string
+  tags?: string[]
+  origin?: SkillOrigin
+  issues?: SkillIssue[]
+  listedChars?: number
+  fullChars?: number
   name: string
   type: string
   path: string
@@ -21,6 +30,7 @@ export interface OrphanInfo {
   isSymlink: boolean
   description?: string
   readOnly?: boolean
+  listedChars?: number
   source?: 'plugin' | 'built-in' | 'cli'
 }
 
@@ -31,6 +41,61 @@ export interface SkillsData {
   broken: number
   orphans: number
   orphanDetails: OrphanInfo[]
+}
+
+export interface TrashItem {
+  id: string; name: string; kind: 'skill' | 'duplicate' | 'version'; removedAt: string; size: number; apps: string[]
+  originalPath?: string; recoverable: boolean; nameTaken: boolean; versionOf?: string
+}
+export type FileKind = 'text' | 'script' | 'binary'
+export interface SkillFile { path: string; size: number; kind: FileKind }
+export interface FileContent { path: string; content: string; hash: string; truncated: boolean; kind: FileKind }
+export interface FileChange { path: string; change: 'added' | 'removed' | 'changed'; before: string | null; after: string | null; script: boolean }
+export interface SkillFiles { files: SkillFile[]; truncated: boolean; markdown: FileContent | null }
+export interface LinkChange { skill: string; app: string }
+export interface ProfilePlan { activate: LinkChange[]; pause: LinkChange[]; blocked: Array<LinkChange & { reason: string }> }
+export interface ProfileSummary { id: string; name: string; apps: string[]; links: number; skills: number }
+export interface LibraryState {
+  profiles: ProfileSummary[]; activeProfile: string | null; modified: boolean; previous: { name: string | null } | null; trashCount: number
+}
+export interface DuplicateCopy { path: string; app: string | null; location: 'hub' | 'app' | 'shared'; readOnly: boolean; version: number; modified: string }
+export interface DuplicateGroup { name: string; identical: boolean; copies: DuplicateCopy[]; redundant: number; installer: string | null }
+export interface RemoteSkill { name: string; path: string; files: number; size: number; scripts: number; inHub: boolean; problem: string | null }
+export interface RemoteListing { repo: string; ref: string; commit: string; skills: RemoteSkill[] }
+export interface StagedSkill { name: string; path: string; description: string; files: SkillFile[]; markdown: FileContent | null; issues: SkillIssue[]; inHub: boolean }
+export interface UpdateStatus { skill: string; repo: string; state: 'current' | 'available' | 'missing' | 'failed'; edited: boolean; detail?: string }
+
+/** Actions served by src/main/ipc-library.ts. */
+export interface LibraryActions {
+  state: () => LibraryState
+  listTrash: () => TrashItem[]
+  restoreTrash: (id: string, name?: string) => { name: string; paused: string[] }
+  deleteTrash: (ids: string[]) => number
+  files: (skill: string) => SkillFiles
+  readFile: (skill: string, path: string) => FileContent
+  saveMarkdown: (skill: string, content: string, expectedHash: string) => FileContent
+  openFile: (skill: string, path: string) => { revealed: boolean }
+  updateTags: (skills: string[], add: string[], remove: string[]) => void
+  saveProfile: (profile: { id?: string; name: string; apps: string[]; tag?: string; capture?: boolean }) => string
+  deleteProfile: (id: string) => void
+  planProfile: (id: string) => ProfilePlan
+  applyProfile: (id: string) => ProfilePlan
+  pauseEverything: () => ProfilePlan
+  switchBack: () => ProfilePlan
+  findDuplicates: () => DuplicateGroup[]
+  compareCopies: (name: string, before: string, after: string) => FileChange[]
+  mergeDuplicates: (name: string, keep: string, replaceDifferent?: boolean) => { linked: number }
+  mergeIdentical: (names: string[]) => BatchResult
+  githubList: (source: string) => RemoteListing
+  githubStage: (source: string, commit: string, paths: string[]) => { token: string; skills: StagedSkill[] }
+  githubRead: (token: string, skill: string, path: string) => FileContent
+  githubDiscard: (token: string) => void
+  githubInstall: (token: string, apps: string[]) => { installed: string[]; failures: BatchResult['failures'] }
+  knownSources: () => Array<{ skill: string; repo: string }>
+  connectKnownSources: () => number
+  checkUpdates: () => UpdateStatus[]
+  stageUpdate: (skill: string) => { token: string; edited: boolean; changes: FileChange[] }
+  finishUpdate: (token: string, action: 'replace' | 'both' | 'skip') => { kept: string | null }
 }
 
 export interface BatchResult {
@@ -69,6 +134,9 @@ export interface AppSettings {
   defaultViewMode: ViewModeSetting
   autoRefresh: boolean
   confirmDestructiveActions: boolean
+  showMenuBar: boolean
+  launchAtLogin: boolean
+  trashRetentionDays: number
   hubPath: string
   hubPathSource: 'env' | 'custom' | 'default'
   hiddenAppIds: string[]
@@ -82,6 +150,9 @@ export interface AppSettingsPatch {
   defaultViewMode?: ViewModeSetting
   autoRefresh?: boolean
   confirmDestructiveActions?: boolean
+  showMenuBar?: boolean
+  launchAtLogin?: boolean
+  trashRetentionDays?: number
   sourceMissing?: boolean
   hubPath?: string
   hiddenAppIds?: string[]
@@ -140,6 +211,7 @@ declare global {
       getHubSetupStatus: () => Promise<IpcResult<HubSetupStatus>>
       runHubSetup: (migrateLegacy: boolean) => Promise<IpcResult<HubSetupResult>>
       dismissHubSetupPrompt: () => Promise<IpcResult<HubSetupStatus>>
+      library: (action: string, ...args: unknown[]) => Promise<IpcResult>
       onSkillsChanged: (callback: () => void) => () => void
     }
   }

@@ -1,5 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
+const LIBRARY_ACTIONS = new Set([
+  'state', 'listTrash', 'restoreTrash', 'deleteTrash',
+  'files', 'readFile', 'saveMarkdown', 'openFile', 'updateTags',
+  'saveProfile', 'deleteProfile', 'planProfile', 'applyProfile', 'pauseEverything', 'switchBack',
+  'findDuplicates', 'compareCopies', 'mergeDuplicates', 'mergeIdentical',
+  'githubList', 'githubStage', 'githubRead', 'githubDiscard', 'githubInstall',
+  'knownSources', 'connectKnownSources', 'checkUpdates', 'stageUpdate', 'finishUpdate'
+])
+
 const api = {
   getSkills: () => ipcRenderer.invoke('skills:list'),
   importSkill: (path: string) => ipcRenderer.invoke('skills:import', path),
@@ -34,6 +43,10 @@ const api = {
     ipcRenderer.invoke('settings:runHubSetup', migrateLegacy),
   dismissHubSetupPrompt: () =>
     ipcRenderer.invoke('settings:dismissHubSetupPrompt'),
+  library: (action: string, ...args: unknown[]) => {
+    if (!LIBRARY_ACTIONS.has(action)) return Promise.reject(new Error('Unknown library action.'))
+    return ipcRenderer.invoke(`library:${action}`, ...args)
+  },
   onSkillsChanged: (callback: () => void) => {
     const listener = (): void => callback()
     ipcRenderer.on('skills:changed', listener)

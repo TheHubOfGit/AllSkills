@@ -1,4 +1,5 @@
 import { ipcMain, type BrowserWindow } from 'electron'
+import { registerLibraryHandlers } from './ipc-library'
 import {
   activateSkill,
   deactivateSkill,
@@ -36,6 +37,8 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null, onCon
       return listener(event, ...args)
     })
   }
+  registerLibraryHandlers(handle)
+
   handle('skills:list', async () => {
     try {
       return { ok: true, data: getSkillsData() }
@@ -137,8 +140,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null, onCon
 
   handle('skills:remove', async (_event, skill: string) => {
     try {
-      removeSkillEntirely(skill)
-      return { ok: true }
+      return { ok: true, trashId: removeSkillEntirely(skill) }
     } catch (e: any) {
       return { ok: false, error: e.message }
     }

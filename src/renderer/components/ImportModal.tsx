@@ -6,13 +6,14 @@ import { FolderOpen, X } from 'lucide-react'
 interface ImportModalProps {
   open: boolean
   onClose: () => void
+  onGitHub?: () => void
   onImport: (path: string) => Promise<void>
   onBrowsePath?: () => Promise<string | null>
 }
 
 export function ImportModal({
   open,
-  onClose,
+  onClose, onGitHub,
   onImport,
   onBrowsePath
 }: ImportModalProps) {
@@ -98,6 +99,7 @@ export function ImportModal({
               ) : null}
             </div>
 
+            {onGitHub && <p className="tool-note">Skill on GitHub? <button type="button" className="text-link" onClick={onGitHub}>Install it from a link</button></p>}
             {error && <p role="alert" className="form-error mb-4">{error}</p>}
             <div className="modal-footer">
               <button type="button" onClick={onClose} className="secondary-button">

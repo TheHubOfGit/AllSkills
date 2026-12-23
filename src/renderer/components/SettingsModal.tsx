@@ -14,6 +14,8 @@ import {
   SlidersHorizontal,
   Sun,
   Trash2,
+  PanelTop,
+  Power,
   X
 } from 'lucide-react'
 import type { AppSettings, CustomAppDefinition, HubSetupStatus } from '../lib/types'
@@ -390,12 +392,38 @@ export function SettingsModal({
                   onChange={(autoRefresh) => setDraft((current) => ({ ...current, autoRefresh }))}
                 />
                 <BehaviorToggle
+                  icon={PanelTop}
+                  title="Show in the menu bar"
+                  description="Switch profiles and pause skills without opening the window."
+                  enabled={draft.showMenuBar}
+                  onChange={(showMenuBar) => setDraft((current) => ({ ...current, showMenuBar }))}
+                />
+                <BehaviorToggle
+                  icon={Power}
+                  title="Open at login"
+                  description="Start AllSkills when you sign in. Works in the installed app on macOS and Windows."
+                  enabled={draft.launchAtLogin}
+                  onChange={(launchAtLogin) => setDraft((current) => ({ ...current, launchAtLogin }))}
+                />
+                <BehaviorToggle
                   icon={ShieldAlert}
                   title="Confirm destructive actions"
                   description="Ask before bulk imports, link repairs, and skill removal."
                   enabled={draft.confirmDestructiveActions}
                   onChange={(confirmDestructiveActions) => setDraft((current) => ({ ...current, confirmDestructiveActions }))}
                 />
+                <label className="settings-panel flex items-center justify-between gap-4">
+                  <span>
+                    <span className="block text-sm font-medium">Empty old trash</span>
+                    <span className="mt-1 block text-xs leading-5 text-[var(--muted-foreground)]">Removed skills and earlier versions older than this are deleted for good.</span>
+                  </span>
+                  <select className="form-control shrink-0" value={draft.trashRetentionDays}
+                    onChange={(event) => setDraft((current) => ({ ...current, trashRetentionDays: Number(event.target.value) }))}>
+                    <option value={0}>Never</option>
+                    <option value={30}>After 30 days</option>
+                    <option value={90}>After 90 days</option>
+                  </select>
+                </label>
               </section>
             ) : null}
           </fieldset>

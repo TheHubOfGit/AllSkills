@@ -17,6 +17,7 @@ interface SkillKanbanProps {
   onRemoveLink: (skill: string, app: string) => void
   onActivate: (skill: string, app: string) => void
   onRevealPath: (path: string) => void
+  onToggleFavorite: (skill: SkillInfo) => void
 }
 
 interface KanbanPlacement {
@@ -36,7 +37,8 @@ export const SkillKanban = memo(function SkillKanban({
   onRemove,
   onRemoveLink,
   onActivate,
-  onRevealPath
+  onRevealPath,
+  onToggleFavorite
 }: SkillKanbanProps) {
   const [limits, setLimits] = useState<Record<string, number>>({})
   const { columns, allColumns } = useMemo(() => {
@@ -137,6 +139,7 @@ export const SkillKanban = memo(function SkillKanban({
                   onRemoveLink={onRemoveLink}
                   onActivate={onActivate}
                   onRevealPath={onRevealPath}
+                  onToggleFavorite={onToggleFavorite}
                 />
               ))}
               {placements.length > (limits[col] || 30) && (

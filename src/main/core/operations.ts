@@ -1,20 +1,22 @@
 import * as path from 'path'
-import { randomUUID } from 'crypto'
 import * as os from 'os'
-import { FileTransaction, canonicalPath, linkLocation, linkPointsTo, managedPath, uniqueLinkPaths, validateName } from './safety'
+import { FileTransaction, canonicalPath, linkLocation, linkPointsTo, managedPath, validateName } from './safety'
+import { appLinkPaths } from './links'
+import { moveToTrash } from './trash'
+import { readSkillMetadata, skillIssues, type SkillIssue, type SkillMetadata } from './metadata'
 import { createReadOnlyPathChecker, discoverReadOnlySkills, isReadOnlySkillPath } from './discovery'
 import * as fs from 'fs-extra'
 import {
   DEFAULT_HUB,
   getAppIds,
   detectAppFromPath,
-  getAppLinkPaths,
   getAppSkillDirs,
   getMasterPath,
   LEGACY_HUB
 } from './config'
 import {
   Manifest,
+  type SkillOrigin,
   addLink,
   addSkill,
   deactivateLink,
@@ -35,30 +37,7 @@ import {
   listDir
 } from './platform'
 
-function appLinkPaths(
-  app: string,
-  linkName: string,
-  savedPath?: string,
-  appIdSet?: Set<string>,
-  canonicalCache?: Map<string, string>
-): string[] {
-  validateName(app, 'App identifier')
-  validateName(linkName, 'Link name')
-  if (appIdSet ? !appIdSet.has(app) : !getAppIds().includes(app)) {
-    throw new Error(`Unknown app '${app}'. Check Settings before retrying.`)
-  }
-  const paths = getAppLinkPaths(app, linkName)
-  // Only operate on destinations belonging to this app's configured directories.
-  if (savedPath && !paths.some((candidate) => path.resolve(candidate) === path.resolve(savedPath))) {
-    throw new Error(`The saved link for '${app}' is outside its configured skill directories.`)
-  }
-  return uniqueLinkPaths(paths, canonicalCache)
-}
-
 const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true })
-const DESCRIPTION_INITIAL_BYTES = 8 * 1024
-const DESCRIPTION_MAX_BYTES = 256 * 1024
-const DESCRIPTION_CACHE_LIMIT = 2048
 
 function compareDirentNames(a: fs.Dirent, b: fs.Dirent): number {
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
@@ -397,7 +376,7 @@ export function setAppPaused(app: string, paused: boolean): BatchResult {
   return result
 }
 
-export function removeSkillEntirely(skillName: string): void {
+export function removeSkillEntirely(skillName: string): string {
   validateName(skillName)
   const hub = getMasterPath()
   const manifest = loadManifest()
@@ -405,20 +384,16 @@ export function removeSkillEntirely(skillName: string): void {
   if (!entry) throw new Error(`Skill '${skillName}' not found in the hub.`)
   const target = managedPath(hub, entry.path)
   const transaction = new FileTransaction()
-  transaction.run(() => {
+  return transaction.run(() => {
     for (const [app, saved] of Object.entries(entry.links)) {
       for (const link of appLinkPaths(app, getBaseName(saved), saved)) transaction.removeLink(link, target)
     }
     for (const link of entry.sourceLinks || []) transaction.removeLink(link, target)
-    // Retain the source and its metadata for manual recovery instead of deleting it.
-    if (pathExists(target)) {
-      const trash = path.join(hub, '.trash', `${Date.now()}-${randomUUID()}`)
-      ensureDir(trash)
-      fs.writeJsonSync(path.join(trash, 'entry.json'), { name: skillName, entry }, { spaces: 2 })
-      transaction.move(target, path.join(trash, getBaseName(target)))
-    }
+    // Retain the source and its metadata. A skill whose source is missing still leaves a record.
+    const trashId = moveToTrash(transaction, { name: skillName, entry, kind: 'skill' }, pathExists(target) ? target : null)
     removeSkill(manifest, skillName)
     saveManifest(manifest)
+    return trashId
   })
 }
 
@@ -529,7 +504,7 @@ function linkPathsForInspection(
   return result
 }
 
-function findOrphans(
+export function findOrphans(
   manifest: Manifest,
   canonicalCache: Map<string, string> = new Map(),
   appIds: string[] = getAppIds(),
@@ -562,12 +537,14 @@ function findOrphans(
         seen.add(location)
         const item = path.join(dir, name)
         const isSym = entry.isSymbolicLink()
+        const metadata = metadataFor(item, isSym ? undefined : entry.isDirectory())
         orphans.push({
           name,
           app,
           path: item,
           isSymlink: isSym,
-          description: getSkillDescription(item, isSym ? undefined : entry.isDirectory())
+          description: metadata.description,
+          listedChars: metadata.listedChars
         })
       }
     }
@@ -575,11 +552,13 @@ function findOrphans(
       const location = linkLocation(skill.path, canonicalCache)
       if (seen.has(location) || tracked.has(location)) continue
       seen.add(location)
+      const metadata = metadataFor(skill.path)
       orphans.push({
         ...skill,
         app,
         isSymlink: isSymlink(skill.path),
-        description: getSkillDescription(skill.path),
+        description: metadata.description,
+        listedChars: metadata.listedChars,
         readOnly: true
       })
     }
@@ -634,182 +613,16 @@ export interface SkillInfo {
   description: string
   links: Record<string, { path: string; healthy: boolean }>
   inactive: string[]
+  id?: string
+  tags: string[]
+  origin?: SkillOrigin
+  issues: SkillIssue[]
+  listedChars: number
+  fullChars: number
 }
 
-const SKILL_MARKDOWN_FILENAMES = ['SKILL.md', 'Skill.md', 'skill.md']
-
-function normalizeDescription(value: string): string {
-  const trimmed = value.trim()
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1).trim()
-  }
-  return trimmed
-}
-
-function foldDescriptionLines(lines: string[], mode: 'folded' | 'literal'): string {
-  if (mode === 'literal') {
-    return lines.join('\n').trim()
-  }
-
-  return lines
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .join(' ')
-    .trim()
-}
-
-function extractFrontmatterDescription(frontmatter: string): string {
-  const lines = frontmatter.split(/\r?\n/)
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]
-    const match = line.match(/^description:\s*(.*)$/i)
-    if (!match) {
-      continue
-    }
-
-    const rawValue = match[1] || ''
-    const blockScalarMatch = rawValue.match(/^([>|])[-+]?\s*$/)
-    if (!blockScalarMatch) {
-      return normalizeDescription(rawValue)
-    }
-
-    const mode = blockScalarMatch[1] === '|' ? 'literal' : 'folded'
-    const descriptionLines: string[] = []
-
-    for (let nextIndex = index + 1; nextIndex < lines.length; nextIndex += 1) {
-      const nextLine = lines[nextIndex]
-
-      if (!nextLine.trim()) {
-        if (descriptionLines.length > 0) {
-          descriptionLines.push('')
-        }
-        continue
-      }
-
-      const indentMatch = nextLine.match(/^(\s+)(.*)$/)
-      if (!indentMatch) {
-        break
-      }
-
-      descriptionLines.push(indentMatch[2])
-      index = nextIndex
-    }
-
-    return foldDescriptionLines(descriptionLines, mode)
-  }
-
-  return ''
-}
-
-function extractDescriptionFromMarkdown(content: string): string {
-  const frontmatterMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/)
-  if (frontmatterMatch) {
-    const description = extractFrontmatterDescription(frontmatterMatch[1])
-    if (description) {
-      return description
-    }
-  }
-
-  const body = frontmatterMatch ? content.slice(frontmatterMatch[0].length) : content
-  const lines = body.split(/\r?\n/)
-  const paragraph: string[] = []
-  let inCodeBlock = false
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
-
-    if (line.startsWith('```')) {
-      inCodeBlock = !inCodeBlock
-      continue
-    }
-
-    if (inCodeBlock || !line) {
-      if (paragraph.length > 0) {
-        break
-      }
-      continue
-    }
-
-    if (line.startsWith('#')) {
-      if (paragraph.length > 0) {
-        break
-      }
-      continue
-    }
-
-    paragraph.push(line)
-  }
-
-  return paragraph.join(' ').trim()
-}
-
-const descriptionCache = new Map<string, { stamp: string; description: string }>()
-
-function readDescriptionFromFd(filePath: string, fileSize: number): string {
-  const initialSize = Math.min(fileSize, DESCRIPTION_INITIAL_BYTES)
-  const buffer = Buffer.allocUnsafe(initialSize)
-  const fd = fs.openSync(filePath, 'r')
-  try {
-    const bytes = fs.readSync(fd, buffer, 0, initialSize, 0)
-    const initialText = buffer.subarray(0, bytes).toString('utf8')
-    const initialDescription = extractDescriptionFromMarkdown(initialText)
-    if (initialDescription || fileSize <= DESCRIPTION_INITIAL_BYTES) {
-      return initialDescription.slice(0, 4000)
-    }
-    const maxSize = Math.min(fileSize, DESCRIPTION_MAX_BYTES)
-    const fullBuffer = Buffer.allocUnsafe(maxSize)
-    buffer.copy(fullBuffer, 0, 0, bytes)
-    const extraBytes = fs.readSync(fd, fullBuffer, bytes, maxSize - bytes, bytes)
-    return extractDescriptionFromMarkdown(fullBuffer.subarray(0, bytes + extraBytes).toString('utf8')).slice(0, 4000)
-  } finally {
-    fs.closeSync(fd)
-  }
-}
-
-function getSkillDescription(masterItem: string, knownIsDir?: boolean): string {
-  const dir = knownIsDir ?? isDirectory(masterItem)
-  const candidateFiles = dir
-    ? SKILL_MARKDOWN_FILENAMES.map((fileName) => path.join(masterItem, fileName))
-    : [masterItem]
-
-  for (const candidateFile of candidateFiles) {
-    let stat: fs.Stats
-    try {
-      stat = fs.statSync(candidateFile)
-    } catch {
-      continue
-    }
-    if (!stat.isFile()) continue
-
-    try {
-      const stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`
-      const cached = descriptionCache.get(candidateFile)
-      if (cached && cached.stamp === stamp) {
-        // Refresh insertion order for LRU behavior.
-        descriptionCache.delete(candidateFile)
-        descriptionCache.set(candidateFile, cached)
-        if (cached.description) return cached.description
-        continue
-      }
-      const description = readDescriptionFromFd(candidateFile, stat.size)
-      if (descriptionCache.size >= DESCRIPTION_CACHE_LIMIT) {
-        const oldestKey = descriptionCache.keys().next().value
-        if (oldestKey !== undefined) descriptionCache.delete(oldestKey)
-      }
-      descriptionCache.set(candidateFile, { stamp, description })
-      if (description) {
-        return description
-      }
-    } catch {
-      // Ignore unreadable skill docs and continue without a description.
-    }
-  }
-
-  return ''
+function metadataFor(item: string, knownIsDir?: boolean): SkillMetadata {
+  return readSkillMetadata(item, knownIsDir ?? isDirectory(item))
 }
 
 export interface OrphanInfo {
@@ -818,6 +631,7 @@ export interface OrphanInfo {
   path: string
   isSymlink: boolean
   description?: string
+  listedChars?: number
   readOnly?: boolean
   source?: 'plugin' | 'built-in' | 'cli'
 }
@@ -862,15 +676,23 @@ export function getSkillsData(): SkillsData {
         if (isHealthy) healthy++
         else broken++
       }
+      const isDir = entry.type === 'directory'
+      const metadata = sourceMissing ? null : metadataFor(target, isDir)
       return {
         name,
         type: entry.type,
         path: entry.path,
         hubPath: target,
         sourceMissing,
-        description: sourceMissing ? '' : getSkillDescription(target, entry.type === 'directory'),
+        description: metadata?.description || '',
         links,
-        inactive: Object.keys(entry.inactive || {})
+        inactive: Object.keys(entry.inactive || {}),
+        id: entry.id,
+        tags: entry.tags || [],
+        origin: entry.origin,
+        issues: metadata ? skillIssues(target, isDir, metadata) : [],
+        listedChars: metadata?.listedChars || 0,
+        fullChars: metadata?.fullChars || 0
       }
     })
   const orphanDetails = findOrphans(manifest, canonicalCache, appIds, appIdSet, tracked, appDirsCache)

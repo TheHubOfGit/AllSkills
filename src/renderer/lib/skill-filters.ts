@@ -1,8 +1,8 @@
 import type { OrphanInfo, SkillInfo } from './types'
 
 export type SkillStatus = 'healthy' | 'broken' | 'missing' | 'paused' | 'unlinked'
-export type StatusFilter = 'all' | SkillStatus | 'unmanaged'
-export type SortOrder = 'name' | 'name-desc' | 'connections' | 'attention'
+export type StatusFilter = 'all' | SkillStatus | 'unmanaged' | 'issues'
+export type SortOrder = 'name' | 'name-desc' | 'connections' | 'attention' | 'cost'
 
 const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 const EMPTY_WORDS: string[] = []
@@ -10,6 +10,15 @@ const EMPTY_WORDS: string[] = []
 function parseQueryWords(query: string): string[] {
   const trimmed = query.trim()
   return trimmed ? trimmed.toLowerCase().split(/\s+/) : EMPTY_WORDS
+}
+
+/** Suggestions alone don't mark a skill for review. */
+export function needsReview(skill: SkillInfo): boolean {
+  return Boolean(skill.issues?.some((issue) => issue.severity !== 'suggestion'))
+}
+
+function matchesStatus(skill: SkillInfo, status: SkillStatus, filter: StatusFilter): boolean {
+  return filter === 'all' || (filter === 'issues' ? needsReview(skill) : filter === status)
 }
 
 export function skillState(skill: SkillInfo, apps: Set<string>, selectedApp?: string | null) {
@@ -32,6 +41,7 @@ export function skillState(skill: SkillInfo, apps: Set<string>, selectedApp?: st
 
 interface FilterOptions {
   query: string
+  tag?: string | null
   app: string | null
   status: StatusFilter
   visibleApps: Set<string>
@@ -64,6 +74,7 @@ function filterOutside(skills: OrphanInfo[], options: FilterOptions, words: stri
     }
     matched.push(skill)
   }
+  if (options.sort === 'cost') return matched.sort((a, b) => (b.listedChars || 0) - (a.listedChars || 0) || byName(a, b))
   return matched.sort(options.sort === 'name-desc' ? (a, b) => byName(b, a) : byName)
 }
 
@@ -72,6 +83,7 @@ function skillMatchesAppAndQuery(
   options: FilterOptions,
   words: string[]
 ): boolean {
+  if (options.tag && !skill.tags?.includes(options.tag)) return false
   const visibleApps = options.visibleApps
   const targetApp = options.app
   let hasVisibleTargetApp = !targetApp
@@ -79,7 +91,7 @@ function skillMatchesAppAndQuery(
 
   if (!hasQuery && hasVisibleTargetApp) return true
 
-  let haystack = hasQuery ? `${skill.name} ${skill.description} ${skill.path} ${skill.hubPath || ''}` : ''
+  let haystack = hasQuery ? `${skill.name} ${skill.description} ${skill.path} ${skill.hubPath || ''} ${skill.tags?.join(' ') || ''}` : ''
   for (const app in skill.links) {
     if (!visibleApps.has(app)) continue
     if (targetApp && app === targetApp) hasVisibleTargetApp = true
@@ -123,7 +135,7 @@ export function filterSkills(skills: SkillInfo[], options: FilterOptions): Skill
     if (!skillMatchesAppAndQuery(skill, options, words)) continue
     if (filterByStatus || sort === 'attention') {
       const state = skillState(skill, options.visibleApps, options.app)
-      if (filterByStatus && state.status !== options.status) continue
+      if (!matchesStatus(skill, state.status, options.status)) continue
       const key = sort === 'attention'
         ? attentionRank(state)
         : sort === 'connections'
@@ -150,7 +162,7 @@ export function filterSkills(skills: SkillInfo[], options: FilterOptions): Skill
 export function filterLibrary(skills: SkillInfo[], outside: OrphanInfo[], options: FilterOptions) {
   const words = parseQueryWords(options.query)
   const sort = options.sort
-  const counts = { all: 0, healthy: 0, paused: 0, broken: 0, missing: 0, unlinked: 0 }
+  const counts = { all: 0, healthy: 0, paused: 0, broken: 0, missing: 0, unlinked: 0, issues: 0 }
   const prepared: Array<{ skill: SkillInfo; key: number }> = []
   let managedCount = 0
 
@@ -160,12 +172,13 @@ export function filterLibrary(skills: SkillInfo[], outside: OrphanInfo[], option
     managedCount++
     const state = skillState(skill, options.visibleApps, options.app)
     counts[state.status]++
-    if (options.status !== 'all' && options.status !== state.status) continue
+    if (needsReview(skill)) counts.issues++
+    if (!matchesStatus(skill, state.status, options.status)) continue
     const key = sort === 'attention'
       ? attentionRank(state)
       : sort === 'connections'
         ? (options.app ? totalConnections(skill, options.visibleApps) : state.links + state.paused)
-        : 0
+        : sort === 'cost' ? skill.listedChars || 0 : 0
     prepared.push({ skill, key })
   }
 
@@ -177,7 +190,7 @@ export function filterLibrary(skills: SkillInfo[], outside: OrphanInfo[], option
     prepared.sort((a, b) => b.key - a.key || byName(a.skill, b.skill))
   }
 
-  const other = filterOutside(outside, options, words)
+  const other = options.tag ? [] : filterOutside(outside, options, words)
   counts.all = managedCount + other.length
   const filteredSkills = prepared.map((item) => item.skill)
   const filteredOrphans = options.status === 'all' || options.status === 'unmanaged' ? other : []

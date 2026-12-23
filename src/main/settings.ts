@@ -1,7 +1,8 @@
 import * as os from 'os'
 import * as path from 'path'
 import * as fs from 'fs-extra'
-import { dialog, shell } from 'electron'
+import { app, dialog, shell } from 'electron'
+import { expireTrash } from './core/trash'
 import {
   type AppDefinition,
   type CustomAppDefinition,
@@ -33,6 +34,8 @@ interface StoredSettings {
   defaultViewMode: DefaultViewMode
   autoRefresh: boolean
   confirmDestructiveActions: boolean
+  showMenuBar: boolean
+  trashRetentionDays: number
   hubSetupPromptHandled: boolean
   hiddenAppIds: string[]
   customApps: CustomAppDefinition[]
@@ -44,6 +47,9 @@ export interface AppSettings {
   defaultViewMode: DefaultViewMode
   autoRefresh: boolean
   confirmDestructiveActions: boolean
+  showMenuBar: boolean
+  launchAtLogin: boolean
+  trashRetentionDays: number
   hubPath: string
   hubPathSource: 'env' | 'custom' | 'default'
   hiddenAppIds: string[]
@@ -57,6 +63,9 @@ export interface AppSettingsPatch {
   defaultViewMode?: DefaultViewMode
   autoRefresh?: boolean
   confirmDestructiveActions?: boolean
+  showMenuBar?: boolean
+  launchAtLogin?: boolean
+  trashRetentionDays?: number
   hubPath?: string
   hiddenAppIds?: string[]
   customApps?: CustomAppDefinition[]
@@ -85,11 +94,23 @@ const settingsStore = new ElectronStore<StoredSettings>({
     defaultViewMode: 'grid',
     autoRefresh: true,
     confirmDestructiveActions: true,
+    showMenuBar: true,
+    trashRetentionDays: 0,
     hubSetupPromptHandled: false,
     hiddenAppIds: [],
     customApps: []
   }
 })
+
+const TRASH_RETENTION = [0, 30, 90]
+
+/** A development build would register the generic Electron binary. Linux has no system login item. */
+function canLaunchAtLogin(): boolean { return Boolean(app?.isPackaged) && process.platform !== 'linux' }
+
+/** Runs only when the user has chosen a retention period. */
+export function applyTrashRetention(): void {
+  try { expireTrash(getAppSettings().trashRetentionDays) } catch (error) { console.error('Unable to clear expired trash:', error) }
+}
 
 let cachedSettings: Partial<StoredSettings> | null = null
 
@@ -196,6 +217,9 @@ export function getAppSettings(): AppSettings {
     defaultViewMode: sanitizeViewMode(readStoredSetting('defaultViewMode')) || 'grid',
     autoRefresh: Boolean(readStoredSetting('autoRefresh')),
     confirmDestructiveActions: Boolean(readStoredSetting('confirmDestructiveActions')),
+    showMenuBar: readStoredSetting('showMenuBar') !== false,
+    launchAtLogin: canLaunchAtLogin() && app.getLoginItemSettings().openAtLogin,
+    trashRetentionDays: TRASH_RETENTION.includes(readStoredSetting('trashRetentionDays')) ? readStoredSetting('trashRetentionDays') : 0,
     hubPath: getMasterPath() || DEFAULT_HUB,
     hubPathSource: getHubPathSource(),
     hiddenAppIds,
@@ -259,6 +283,7 @@ export function updateAppSettings(patch: AppSettingsPatch): AppSettings {
   if (patch.hiddenAppIds !== undefined && (!Array.isArray(patch.hiddenAppIds) || patch.hiddenAppIds.some((id) => typeof id !== 'string'))) throw new Error('Hidden apps must be an array of app identifiers.')
   if (patch.hubPath !== undefined && (typeof patch.hubPath !== 'string' || !normalizeHubPath(patch.hubPath))) throw new Error('Hub path cannot be empty.')
   if (patch.hubPath !== undefined && getHubPathSource() === 'env') throw new Error('SKM_HUB is set in the environment, so the app cannot change the hub path here.')
+  if (patch.trashRetentionDays !== undefined && !TRASH_RETENTION.includes(patch.trashRetentionDays)) throw new Error('Choose a supported trash retention period.')
   const moves: Array<{ id: string; from: string; to: string }> = []
   const previousApps = getCustomAppDefinitions()
   const nextApps = patch.customApps ? normalizeCustomAppDefinitions(patch.customApps) : previousApps
@@ -337,6 +362,13 @@ export function updateAppSettings(patch: AppSettingsPatch): AppSettings {
 
   if (typeof patch.confirmDestructiveActions === 'boolean') {
     writeStoredSetting('confirmDestructiveActions', patch.confirmDestructiveActions)
+  }
+
+  if (typeof patch.showMenuBar === 'boolean') writeStoredSetting('showMenuBar', patch.showMenuBar)
+  if (typeof patch.launchAtLogin === 'boolean' && canLaunchAtLogin()) app.setLoginItemSettings({ openAtLogin: patch.launchAtLogin })
+  if (patch.trashRetentionDays !== undefined) {
+    writeStoredSetting('trashRetentionDays', patch.trashRetentionDays)
+    applyTrashRetention()
   }
 
   if (patch.hiddenAppIds) {
