@@ -3,8 +3,10 @@
   --gutter: clamp(20px, 2.6vw, 44px);
   display: flex;
   height: 100dvh;
-  overflow: hidden;
+  overflow: clip;
 }
+/* Hidden labels are absolutely positioned. Keep them inside their scroll area, or they make the whole window scroll. */
+:is(.workspace, .sidebar-body, .stat-filters, #library-results, .skill-board) { position: relative; }
 .workspace :where(fieldset) { min-width: 0; }
 .workspace :where(svg) { flex-shrink: 0; }
 .workspace :where(.icon-button, kbd) { color: var(--muted-foreground); }

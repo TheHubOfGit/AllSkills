@@ -33,6 +33,9 @@ function computeAppStatus(data: SkillsData | null, apps: string[]): Record<strin
   return status
 }
 
+/** Keep the current value when a refresh finds nothing new, so the library isn't rendered again. */
+const keepSame = <T,>(next: T) => (current: T): T => JSON.stringify(current) === JSON.stringify(next) ? current : next
+
 export function useSkills() {
   const [data, setData] = useState<SkillsData | null>(null)
   const [library, setLibrary] = useState<LibraryState>(EMPTY_LIBRARY)
@@ -81,7 +84,7 @@ export function useSkills() {
             if (!mounted.current) return
             ensureOk(skills)
             if (!skills.data) throw new Error('The app returned an incomplete skill snapshot.')
-            setData(skills.data)
+            setData(keepSame<SkillsData | null>(skills.data))
             setMasterPath(hub)
             setApps(catalog.map((app) => app.id))
             configLoaded.current = true
@@ -90,12 +93,12 @@ export function useSkills() {
             if (!mounted.current) return
             ensureOk(skills)
             if (!skills.data) throw new Error('The app returned an incomplete skill snapshot.')
-            setData(skills.data)
+            setData(keepSame<SkillsData | null>(skills.data))
           }
           if (isDesktop) {
             const state = await readLibrary('state')
             if (!mounted.current) return
-            setLibrary(state)
+            setLibrary(keepSame(state))
           }
           setError(null)
           setLastUpdated(new Date())

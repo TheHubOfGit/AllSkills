@@ -148,8 +148,7 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
   object-fit: contain;
 }
 
-:root[data-theme='light'] .app-brand-logo--white,
-:root:not([data-theme='light']) .app-brand-logo--black {
+:root[data-theme='light'] .app-brand-logo--white {
   filter: invert(1);
 }
 

@@ -7,6 +7,7 @@ interface TrayActions { open: () => void; quit: () => void; changed: () => void 
 
 let tray: Tray | null = null
 let actions: TrayActions | null = null
+let shown = ''
 
 function icon(): NativeImage {
   const image = nativeImage.createEmpty()
@@ -55,6 +56,9 @@ export function refreshTray(): void {
     items.push({ label: "⚠ Your library couldn't be read", click: actions.open })
   }
   items.push({ type: 'separator' }, { label: 'Open AllSkills', click: actions.open }, { label: 'Quit AllSkills', click: actions.quit })
+  const next = JSON.stringify(items)
+  if (next === shown) return
+  shown = next
   tray.setContextMenu(Menu.buildFromTemplate(items))
 }
 
@@ -63,6 +67,7 @@ export function updateTray(visible: boolean, next: TrayActions): void {
   if (!visible) {
     tray?.destroy()
     tray = null
+    shown = ''
     return
   }
   if (!tray) {

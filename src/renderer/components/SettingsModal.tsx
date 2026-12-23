@@ -394,7 +394,7 @@ export function SettingsModal({
                 <BehaviorToggle
                   icon={PanelTop}
                   title="Show in the menu bar"
-                  description="Switch profiles and pause skills without opening the window."
+                  description="Closing the window keeps AllSkills here and out of the Dock. Switch profiles and pause skills without opening it."
                   enabled={draft.showMenuBar}
                   onChange={(showMenuBar) => setDraft((current) => ({ ...current, showMenuBar }))}
                 />

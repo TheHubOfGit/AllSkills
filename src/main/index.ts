@@ -1,19 +1,30 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'path'
-import { watch, type FSWatcher } from 'chokidar'
 import { registerIpcHandlers } from './ipc'
 import { getAllAppSkillDirs, getMasterPath } from './core/config'
 import { applyTrashRetention, getAppSettings } from './settings'
 import { clearStaging } from './core/github'
 import { refreshTray, updateTray } from './tray'
 import { applyRuntimeAppIcon, resolveRuntimeIconPath } from './app-icon'
+import { watchFolders, type FolderWatcher } from './watcher'
 
 let mainWindow: BrowserWindow | null = null
-let fileWatcher: FSWatcher | null = null
-let watcherDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let folderWatcher: FolderWatcher | null = null
 let isQuitting = false
 
+/** With the window closed, the app lives in the menu bar alone. Without a menu bar item the Dock stays, as the only way back. */
+function setDockVisible(visible: boolean): void {
+  if (process.platform !== 'darwin' || !app.dock || visible === app.dock.isVisible()) return
+  if (!visible) { app.dock.hide(); return }
+  void app.dock.show().then(() => {
+    // macOS shows the bundled icon again, behind other apps' windows.
+    applyRuntimeAppIcon(getAppSettings().appIconTheme, true)
+    if (mainWindow) app.focus({ steal: true })
+  })
+}
+
 function createWindow(): void {
+  setDockVisible(true)
   const iconTheme = getAppSettings().appIconTheme
   const iconPath = resolveRuntimeIconPath(iconTheme)
 
@@ -43,6 +54,10 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null
+    if (isQuitting) return
+    // Drop anything downloaded for a review that was never finished.
+    try { clearStaging() } catch (error) { console.error('Unable to clear unfinished downloads:', error) }
+    if (getAppSettings().showMenuBar) setDockVisible(false)
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -94,6 +109,7 @@ if (hasInstanceLock) app.whenReady().then(() => {
   applyTrashRetention()
   // Opened at login, the menu bar item is enough until the window is wanted.
   if (!(process.platform === 'darwin' && getAppSettings().showMenuBar && app.getLoginItemSettings().wasOpenedAtLogin)) createWindow()
+  else setDockVisible(false)
   syncTray()
   startFileWatcher()
 
@@ -110,76 +126,20 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('before-quit', async (event) => {
-  // The watcher.close() in chokidar is async. The first time `before-quit` fires
-  // we hold the quit, dispose watchers/timers, then re-issue app.quit() so the
-  // process can exit cleanly without leaving timer callbacks holding stale
-  // references to a destroyed BrowserWindow / webContents.
-  if (isQuitting) return
+app.on('before-quit', () => {
   isQuitting = true
-  event.preventDefault()
-
-  if (watcherDebounceTimer) {
-    clearTimeout(watcherDebounceTimer)
-    watcherDebounceTimer = null
-  }
-
-  if (fileWatcher) {
-    try {
-      await fileWatcher.close()
-    } catch {
-      // ignore — best-effort teardown
-    }
-    fileWatcher = null
-  }
-
-  app.quit()
+  folderWatcher?.close()
+  folderWatcher = null
 })
 
-const IGNORED_PATH_RE = /(?:^|[/\\])(?:node_modules|\.git)(?:[/\\]|$)|manifest\.json\..*\.tmp$/
-let ignoredDirs: string[] = []
-let watchedPaths = new Set<string>()
+const watchedFolders = (): string[] => [getMasterPath(), ...getAllAppSkillDirs()]
 
 function startFileWatcher(): void {
-  const masterPath = getMasterPath()
-  ignoredDirs = [join(masterPath, '.trash'), join(masterPath, '.staging')]
-  const dirs = [masterPath, ...getAllAppSkillDirs()]
-  watchedPaths = new Set(dirs)
-
-  fileWatcher = watch(dirs, {
-    ignoreInitial: true,
-    followSymlinks: false,
-    ignored: (candidate) => ignoredDirs.some((directory) => candidate.startsWith(directory)) || IGNORED_PATH_RE.test(candidate),
-    depth: 4,
-    ignorePermissionErrors: true
-  })
-
-  const notify = (): void => {
-    if (watcherDebounceTimer) clearTimeout(watcherDebounceTimer)
-    watcherDebounceTimer = setTimeout(() => {
-      watcherDebounceTimer = null
-      notifyRenderer()
-      if (!isQuitting) refreshTray()
-    }, 500)
-  }
-
-  fileWatcher.on('add', notify)
-  fileWatcher.on('unlink', notify)
-  fileWatcher.on('addDir', notify)
-  fileWatcher.on('unlinkDir', notify)
-  fileWatcher.on('change', notify)
-  fileWatcher.on('error', (error) => console.error('Skill watcher error:', error))
+  folderWatcher = watchFolders(watchedFolders(), () => { notifyRenderer(); refreshTray() })
 }
 
 function updateWatchedPaths(): void {
-  if (!fileWatcher || isQuitting) return
-  const masterPath = getMasterPath()
-  ignoredDirs = [join(masterPath, '.trash'), join(masterPath, '.staging')]
-  const next = new Set([masterPath, ...getAllAppSkillDirs()])
-  const previous = watchedPaths.size ? watchedPaths : new Set(fileWatcher.getWatched ? Object.keys(fileWatcher.getWatched()) : [])
-  const removed = [...previous].filter((directory) => !next.has(directory))
-  fileWatcher.add([...next])
-  if (removed.length) fileWatcher.unwatch(removed)
-  watchedPaths = next
+  if (!folderWatcher) return
+  folderWatcher.update(watchedFolders())
   notifyRenderer()
 }

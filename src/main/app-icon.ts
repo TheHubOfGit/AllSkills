@@ -24,8 +24,8 @@ export function resolveRuntimeIconPath(theme: AppIconTheme): string | undefined 
   return resolved
 }
 
-export function applyRuntimeAppIcon(theme: AppIconTheme): void {
-  if (lastAppliedTheme === theme) return
+export function applyRuntimeAppIcon(theme: AppIconTheme, force = false): void {
+  if (!force && lastAppliedTheme === theme) return
 
   let icon = iconImageCache.get(theme)
   if (!icon) {

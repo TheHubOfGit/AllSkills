@@ -24,7 +24,7 @@ The desktop protections follow the relevant [Electron security guidance](https:/
 
 ## Validation
 
-- 84 regression tests cover app configuration, path validation, import/mirror collisions, malformed manifests, missing sources, file renames, paused aliases, retained removals, migrations, rollback after failed manifest writes, batch failure details, search/status behavior, IPC sender validation, Antigravity discovery/compatibility, Trash, editing, duplicates, profiles and GitHub installs and updates (with stubbed network responses).
+- 88 regression tests cover folder watching, app configuration, path validation, import/mirror collisions, malformed manifests, missing sources, file renames, paused aliases, retained removals, migrations, rollback after failed manifest writes, batch failure details, search/status behavior, IPC sender validation, Antigravity discovery/compatibility, Trash, editing, duplicates, profiles and GitHub installs and updates (with stubbed network responses).
 - Node/main and renderer TypeScript checks pass.
 - Production build passes, with verified main/preload entries, relative assets and CSP placement. The main renderer script is approximately 408 KB uncompressed; Markdown and comparison views load on demand.
 - The built macOS Electron runtime passes an isolated startup smoke test exercising the sandboxed renderer, preload and startup IPC with a fixture skill.

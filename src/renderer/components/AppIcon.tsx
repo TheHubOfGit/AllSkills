@@ -16,14 +16,14 @@ interface AppIconProps {
 }
 
 const BUILTIN_LOGOS = {
-  gemini: { src: geminiLogo, tone: 'white' },
+  gemini: { src: geminiLogo, tone: 'color' },
   cursor: { src: cursorLogo, tone: 'white' },
-  claude: { src: claudeLogo, tone: 'white' },
-  codex: { src: codexLogo, tone: 'white' },
-  copilot: { src: copilotLogo, tone: 'white' },
+  claude: { src: claudeLogo, tone: 'color' },
+  codex: { src: codexLogo, tone: 'color' },
+  copilot: { src: copilotLogo, tone: 'color' },
   openclaw: { src: openClawLogo, tone: 'color' },
   opencode: { src: openCodeLogo, tone: 'color' },
-  hermes: { src: hermesLogo, tone: 'black' }
+  hermes: { src: hermesLogo, tone: 'color' }
 } as const
 
 export function AppIcon({ appId, label, size = 16, className = '' }: AppIconProps) {

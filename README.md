@@ -44,7 +44,7 @@ Select a skill to read its rendered instructions, browse its files or edit `SKIL
 
 A profile is a set of skills for the apps you choose. Switching to it turns those skills on and pauses every other hub skill in those apps; other apps and skills outside the hub are left alone. You see the changes before they are made, and can switch back. Skills tagged **Always on** are never paused by a profile. New skills do not join profiles automatically. A profile shows as modified when you change its links by hand; update it to match, or reapply it.
 
-The menu bar item switches profiles, switches back and pauses everything, including when the window is closed. Hide it, or start AllSkills at login, in **Settings**.
+The menu bar item switches profiles, switches back and pauses everything, including when the window is closed. On macOS, closing the window also removes AllSkills from the Dock until you open it again; quit from the menu bar item or with Command+Q. If you hide the menu bar item, the Dock icon stays. Change these, or start AllSkills at login, in **Settings**.
 
 ### Duplicates
 
