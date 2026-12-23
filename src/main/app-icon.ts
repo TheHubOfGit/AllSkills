@@ -1,10 +1,16 @@
-import { app, BrowserWindow, nativeImage } from 'electron'
+import { app, BrowserWindow, nativeImage, type NativeImage } from 'electron'
 import { existsSync } from 'fs'
 import { join } from 'path'
 
 export type AppIconTheme = 'dark' | 'light'
 
+const iconPathCache = new Map<AppIconTheme, string | undefined>()
+const iconImageCache = new Map<AppIconTheme, NativeImage>()
+let lastAppliedTheme: AppIconTheme | null = null
+
 export function resolveRuntimeIconPath(theme: AppIconTheme): string | undefined {
+  if (iconPathCache.has(theme)) return iconPathCache.get(theme)
+
   const fileName = theme === 'light' ? 'icon-light.png' : 'icon.png'
   const candidates = [
     join(app.getAppPath(), 'build', fileName),
@@ -13,15 +19,24 @@ export function resolveRuntimeIconPath(theme: AppIconTheme): string | undefined 
     join(process.resourcesPath, 'build', fileName)
   ]
 
-  return candidates.find((candidate) => existsSync(candidate))
+  const resolved = candidates.find((candidate) => existsSync(candidate))
+  iconPathCache.set(theme, resolved)
+  return resolved
 }
 
 export function applyRuntimeAppIcon(theme: AppIconTheme): void {
-  const iconPath = resolveRuntimeIconPath(theme)
-  if (!iconPath) return
+  if (lastAppliedTheme === theme) return
 
-  const icon = nativeImage.createFromPath(iconPath)
-  if (icon.isEmpty()) return
+  let icon = iconImageCache.get(theme)
+  if (!icon) {
+    const iconPath = resolveRuntimeIconPath(theme)
+    if (!iconPath) return
+    icon = nativeImage.createFromPath(iconPath)
+    if (icon.isEmpty()) return
+    iconImageCache.set(theme, icon)
+  }
+
+  lastAppliedTheme = theme
 
   if (process.platform === 'darwin') {
     app.dock?.setIcon(icon)

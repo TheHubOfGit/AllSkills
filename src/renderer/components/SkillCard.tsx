@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { CirclePause, Play } from 'lucide-react'
 import type { SkillInfo } from '../lib/types'
 import { SkillActions, type SkillActionProps } from './SkillActions'
@@ -10,7 +11,7 @@ interface SkillCardProps extends SkillActionProps {
   onActivate: (skill: string, app: string) => void
 }
 
-export function SkillCard(props: SkillCardProps) {
+export const SkillCard = memo(function SkillCard(props: SkillCardProps) {
   const { skill, scopedApp, onInspect, onLink, onActivate, onRemoveLink } = props
   const paused = scopedApp && skill.inactive.includes(scopedApp)
   const status = skill.sourceMissing ? 'missing' : !scopedApp ? 'unlinked' : paused ? 'paused'
@@ -39,4 +40,4 @@ export function SkillCard(props: SkillCardProps) {
       </div>
     </article>
   )
-}
+})

@@ -1,5 +1,5 @@
 import { AlertCircle, Check, ChevronLeft, ChevronRight, CirclePause, FileText, Folder, Minus, Plus } from 'lucide-react'
-import { useState, type KeyboardEvent } from 'react'
+import { memo, useMemo, useState, type KeyboardEvent } from 'react'
 import type { SkillInfo } from '../lib/types'
 import { skillState, type SkillStatus } from '../lib/skill-filters'
 import { AppIcon, SkillConnectionArtwork } from './AppIcon'
@@ -49,17 +49,85 @@ function navigateConnections(event: KeyboardEvent<HTMLButtonElement>) {
   }
 }
 
-export function SkillGrid(props: SkillGridProps) {
-  const { skills, apps, selectedApp, appLabels, loading, onLink, onRemoveLink, onActivate,
-    hasActiveFilters, onClearFilters, onImport, onInspect } = props
+interface SkillRowProps extends SkillActionProps {
+  skill: SkillInfo
+  apps: string[]
+  visibleApps: Set<string>
+  selectedApp: string | null
+  appLabels: Record<string, string>
+  onRemoveLink: (skill: string, app: string) => void
+  onActivate: (skill: string, app: string) => void
+  onInspect: (skill: string) => void
+}
+
+const SkillRow = memo(function SkillRow(props: SkillRowProps) {
+  const { skill, apps, visibleApps, selectedApp, appLabels, onLink, onRemoveLink, onActivate, onInspect } = props
+  const { status, links } = skillState(skill, visibleApps, selectedApp)
+  const connected = apps.filter((app) => skill.links[app] || skill.inactive.includes(app))
+  const Icon = skill.type === 'file' ? FileText : Folder
+
+  function connection(app: string, compact: boolean) {
+    const label = appLabels[app] || app
+    const link = skill.links[app]
+    const paused = skill.inactive.includes(app)
+    const state = paused ? 'paused' : !link ? 'empty' : link.healthy ? 'healthy' : 'broken'
+    const action = paused ? 'Resume' : !link ? 'Link' : link.healthy ? 'Pause' : 'Pause broken link for'
+    const title = `${action} ${skill.name} ${link || paused ? 'in' : 'to'} ${label}`
+    return (
+      <button key={app} type="button" className="connection" data-state={state} data-app={app} onKeyDown={navigateConnections}
+        disabled={skill.sourceMissing && (!link || paused)} title={title} aria-label={title}
+        onClick={() => paused ? onActivate(skill.name, app) : link ? onRemoveLink(skill.name, app) : onLink(skill.name, app)}>
+        {compact && <AppIcon appId={app} label={label} size={17} />}
+        {paused ? <CirclePause size={16} /> : !link ? <><Minus size={13} /><Plus size={15} /></> :
+          !link.healthy ? <AlertCircle size={16} /> : !compact && <Check size={16} strokeWidth={2.3} />}
+      </button>
+    )
+  }
+
+  return (
+    <tr>
+      <th scope="row">
+        <button type="button" className="skill-summary" onClick={() => onInspect(skill.name)}
+          title={skill.name + '\n' + (skill.description || skill.path)} aria-label={`View ${skill.name}`}>
+          <span className="skill-symbol" data-file={skill.type === 'file'}><Icon size={17} /></span>
+          <span className="min-w-0">
+            <strong className="block truncate">{skill.name}</strong>
+            <span className="block truncate">{skill.description || skill.path}</span>
+          </span>
+        </button>
+      </th>
+      {apps.map((app) => (
+        <td key={app} className="app-cell" data-selected={app === selectedApp}>{connection(app, false)}</td>
+      ))}
+      <td className="compact-apps">
+        <div>
+          {connected.map((app) => connection(app, true))}
+          {connected.length < apps.length && <button type="button" className="icon-button" title="Link to app"
+            aria-label={`Link ${skill.name}`} disabled={skill.sourceMissing} onClick={() => onLink(skill.name)}><Plus size={15} /></button>}
+        </div>
+      </td>
+      <td className="status-cell">
+        <span className="skill-status" data-state={status}>{status === 'paused' && links ? 'Some paused' : statusLabels[status]}</span>
+      </td>
+      <td className="actions-cell"><SkillActions skill={skill} onLink={props.onLink} onRename={props.onRename} onRemove={props.onRemove} onRevealPath={props.onRevealPath} /></td>
+    </tr>
+  )
+})
+
+export const SkillGrid = memo(function SkillGrid(props: SkillGridProps) {
+  const { skills, apps, selectedApp, appLabels, loading, onLink, onRename, onRemove, onRevealPath, onRemoveLink, onActivate,
+    hasActiveFilters, onClearFilters, onImport, onInspect, onSelectApp } = props
   const [page, setPage] = useState(0)
-  const signature = skills.map((skill) => skill.name).join('\0')
+  const signature = useMemo(() => skills.map((skill) => skill.name).join('\0'), [skills])
   const [previousSignature, setPreviousSignature] = useState(signature)
   if (signature !== previousSignature) { setPreviousSignature(signature); setPage(0) }
   const pageCount = Math.max(1, Math.ceil(skills.length / PAGE_SIZE))
   const currentPage = Math.min(page, pageCount - 1)
-  const pageSkills = skills.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE)
-  const visibleApps = new Set(apps)
+  const pageSkills = useMemo(
+    () => skills.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE),
+    [skills, currentPage]
+  )
+  const visibleApps = useMemo(() => new Set(apps), [apps])
 
   if (!skills.length && !loading) {
     return (
@@ -80,26 +148,8 @@ export function SkillGrid(props: SkillGridProps) {
     )
   }
 
-  function connection(skill: SkillInfo, app: string, compact: boolean) {
-    const label = appLabels[app] || app
-    const link = skill.links[app]
-    const paused = skill.inactive.includes(app)
-    const state = paused ? 'paused' : !link ? 'empty' : link.healthy ? 'healthy' : 'broken'
-    const action = paused ? 'Resume' : !link ? 'Link' : link.healthy ? 'Pause' : 'Pause broken link for'
-    const title = `${action} ${skill.name} ${link || paused ? 'in' : 'to'} ${label}`
-    return (
-      <button key={app} type="button" className="connection" data-state={state} data-app={app} onKeyDown={navigateConnections}
-        disabled={skill.sourceMissing && (!link || paused)} title={title} aria-label={title}
-        onClick={() => paused ? onActivate(skill.name, app) : link ? onRemoveLink(skill.name, app) : onLink(skill.name, app)}>
-        {compact && <AppIcon appId={app} label={label} size={17} />}
-        {paused ? <CirclePause size={16} /> : !link ? <><Minus size={13} /><Plus size={15} /></> :
-          !link.healthy ? <AlertCircle size={16} /> : !compact && <Check size={16} strokeWidth={2.3} />}
-      </button>
-    )
-  }
-
-  function changePage(page: number) {
-    setPage(page)
+  function changePage(nextPage: number) {
+    setPage(nextPage)
     document.getElementById('library-results')?.scrollTo(0, 0)
   }
 
@@ -115,7 +165,7 @@ export function SkillGrid(props: SkillGridProps) {
                 title={appLabels[app] || app}>
                 <button type="button" className="icon-button" aria-label={`Filter by ${appLabels[app] || app}`}
                   title={`Filter by ${appLabels[app] || app}`} aria-pressed={app === selectedApp}
-                  onClick={() => props.onSelectApp(selectedApp === app ? null : app)}>
+                  onClick={() => onSelectApp(selectedApp === app ? null : app)}>
                   <AppIcon appId={app} label={appLabels[app] || app} size={21} />
                 </button>
               </th>
@@ -130,39 +180,23 @@ export function SkillGrid(props: SkillGridProps) {
             <tr key={index} aria-hidden="true">
               <td colSpan={apps.length + 4}><span className="block h-10 animate-pulse rounded bg-[var(--secondary)]" /></td>
             </tr>
-          )) : pageSkills.map((skill) => {
-            const { status, links } = skillState(skill, visibleApps, selectedApp)
-            const connected = apps.filter((app) => skill.links[app] || skill.inactive.includes(app))
-            const Icon = skill.type === 'file' ? FileText : Folder
-            return (
-              <tr key={skill.name}>
-                <th scope="row">
-                  <button type="button" className="skill-summary" onClick={() => onInspect(skill.name)}
-                    title={skill.name + '\n' + (skill.description || skill.path)} aria-label={`View ${skill.name}`}>
-                    <span className="skill-symbol" data-file={skill.type === 'file'}><Icon size={17} /></span>
-                    <span className="min-w-0">
-                      <strong className="block truncate">{skill.name}</strong>
-                      <span className="block truncate">{skill.description || skill.path}</span>
-                    </span>
-                  </button>
-                </th>
-                {apps.map((app) => (
-                  <td key={app} className="app-cell" data-selected={app === selectedApp}>{connection(skill, app, false)}</td>
-                ))}
-                <td className="compact-apps">
-                  <div>
-                    {connected.map((app) => connection(skill, app, true))}
-                    {connected.length < apps.length && <button type="button" className="icon-button" title="Link to app"
-                      aria-label={`Link ${skill.name}`} disabled={skill.sourceMissing} onClick={() => onLink(skill.name)}><Plus size={15} /></button>}
-                  </div>
-                </td>
-                <td className="status-cell">
-                  <span className="skill-status" data-state={status}>{status === 'paused' && links ? 'Some paused' : statusLabels[status]}</span>
-                </td>
-                <td className="actions-cell"><SkillActions {...props} skill={skill} /></td>
-              </tr>
-            )
-          })}
+          )) : pageSkills.map((skill) => (
+            <SkillRow
+              key={skill.name}
+              skill={skill}
+              apps={apps}
+              visibleApps={visibleApps}
+              selectedApp={selectedApp}
+              appLabels={appLabels}
+              onLink={onLink}
+              onRename={onRename}
+              onRemove={onRemove}
+              onRevealPath={onRevealPath}
+              onRemoveLink={onRemoveLink}
+              onActivate={onActivate}
+              onInspect={onInspect}
+            />
+          ))}
         </tbody>
       </table>
       {!loading && pageCount > 1 && (
@@ -179,4 +213,4 @@ export function SkillGrid(props: SkillGridProps) {
       )}
     </section>
   )
-}
+})

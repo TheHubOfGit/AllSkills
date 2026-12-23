@@ -1,5 +1,5 @@
 import { ChevronDown, Download, FolderOpen } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import type { OrphanInfo } from '../lib/types'
 import { AppIcon } from './AppIcon'
 
@@ -12,12 +12,20 @@ interface OrphanSectionProps {
   appLabels: Record<string, string>
 }
 
-export function OrphanSection({
+const INITIAL_VISIBLE_ORPHANS = 40
+const ORPHAN_PAGE_STEP = 40
+
+export const OrphanSection = memo(function OrphanSection({
   orphans, onImport, forceExpanded, standalone, onRevealPath, appLabels
 }: OrphanSectionProps) {
   const [expanded, setExpanded] = useState(forceExpanded)
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ORPHANS)
   useEffect(() => { setExpanded(forceExpanded) }, [forceExpanded])
+  useEffect(() => { setVisibleLimit(INITIAL_VISIBLE_ORPHANS) }, [orphans.length, standalone])
   if (!orphans.length) return null
+
+  const shownOrphans = orphans.length > visibleLimit ? orphans.slice(0, visibleLimit) : orphans
+  const remaining = orphans.length - shownOrphans.length
 
   return (
     <section className="outside-section" aria-label="Installed outside the hub">
@@ -29,7 +37,7 @@ export function OrphanSection({
       )}
       {(standalone || expanded) && (
         <div id="unmanaged-skills">
-          {orphans.map((orphan) => {
+          {shownOrphans.map((orphan) => {
             const label = appLabels[orphan.app] || orphan.app
             const source = orphan.source === 'plugin' ? 'Plugin' : orphan.source === 'built-in' ? 'Built-in' :
               orphan.source === 'cli' ? 'CLI' : orphan.isSymlink ? 'Symlink' : ''
@@ -54,8 +62,19 @@ export function OrphanSection({
               </article>
             )
           })}
+          {remaining > 0 && (
+            <div className="flex justify-center border-t border-[var(--border-subtle)] p-3">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setVisibleLimit((limit) => limit + ORPHAN_PAGE_STEP)}
+              >
+                Show {Math.min(remaining, ORPHAN_PAGE_STEP)} more ({remaining} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>
   )
-}
+})

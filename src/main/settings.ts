@@ -91,34 +91,41 @@ const settingsStore = new ElectronStore<StoredSettings>({
   }
 })
 
-function hubIsInitialized(hubPath: string): boolean {
-  return fs.existsSync(path.join(hubPath, 'manifest.json'))
+let cachedSettings: Partial<StoredSettings> | null = null
+
+function readStoredSetting<K extends keyof StoredSettings>(key: K): StoredSettings[K] {
+  if (cachedSettings && key in cachedSettings) {
+    return cachedSettings[key] as StoredSettings[K]
+  }
+  const value = settingsStore.get(key)
+  if (!cachedSettings) cachedSettings = {}
+  cachedSettings[key] = value
+  return value
 }
 
-function getHubSkillCount(hubPath: string): number {
+function writeStoredSetting<K extends keyof StoredSettings>(key: K, value: StoredSettings[K]): void {
+  settingsStore.set(key, value)
+  if (!cachedSettings) cachedSettings = {}
+  cachedSettings[key] = value
+}
+
+function readManifestSkillInfo(hubPath: string): { exists: boolean; skillCount: number } {
   const manifestPath = path.join(hubPath, 'manifest.json')
-
   try {
-    if (!fs.existsSync(manifestPath)) {
-      return 0
-    }
-
-    const manifest = fs.readJsonSync(manifestPath) as {
-      skills?: Record<string, unknown>
-    }
-
-    return Object.keys(manifest.skills || {}).length
-  } catch {
-    return 0
+    const manifest = fs.readJsonSync(manifestPath) as { skills?: Record<string, unknown> }
+    return { exists: true, skillCount: Object.keys(manifest.skills || {}).length }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ENOENT') return { exists: false, skillCount: 0 }
+    return { exists: true, skillCount: 0 }
   }
 }
 
 export function getHubSetupStatus(): HubSetupStatus {
-  const hubPath = getMasterPath() || DEFAULT_HUB
   const hubPathSource = getHubPathSource()
-  const promptHandled = Boolean(settingsStore.get('hubSetupPromptHandled'))
-  const hubExists = hubIsInitialized(hubPath)
-  const skillCount = getHubSkillCount(hubPath)
+  const hubPath = getMasterPath() || DEFAULT_HUB
+  const promptHandled = Boolean(readStoredSetting('hubSetupPromptHandled'))
+  const { exists: hubExists, skillCount } = readManifestSkillInfo(hubPath)
   const hubHasSkills = skillCount > 0
   const currentHubIsDefault = path.resolve(hubPath) === path.resolve(DEFAULT_HUB)
   const legacyHubExists = fs.existsSync(LEGACY_HUB)
@@ -141,7 +148,7 @@ export function getHubSetupStatus(): HubSetupStatus {
 }
 
 export function dismissHubSetupPrompt(): HubSetupStatus {
-  settingsStore.set('hubSetupPromptHandled', true)
+  writeStoredSetting('hubSetupPromptHandled', true)
   return getHubSetupStatus()
 }
 
@@ -154,7 +161,7 @@ export function runHubSetup(migrateLegacy: boolean): {
   }
 
   initHub({ migrateLegacy })
-  settingsStore.set('hubSetupPromptHandled', true)
+  writeStoredSetting('hubSetupPromptHandled', true)
 
   return {
     settings: getAppSettings(),
@@ -179,16 +186,16 @@ function sanitizeViewMode(
 export function getAppSettings(): AppSettings {
   const appCatalog = getAppDefinitions()
   const appIds = new Set(appCatalog.map((app) => app.id))
-  const hiddenAppIds = (settingsStore.get('hiddenAppIds') || []).filter((id) =>
+  const hiddenAppIds = (readStoredSetting('hiddenAppIds') || []).filter((id) =>
     appIds.has(id)
   )
 
   return {
-    theme: sanitizeTheme(settingsStore.get('theme')) || 'dark',
-    appIconTheme: sanitizeAppIconTheme(settingsStore.get('appIconTheme')) || 'dark',
-    defaultViewMode: sanitizeViewMode(settingsStore.get('defaultViewMode')) || 'grid',
-    autoRefresh: Boolean(settingsStore.get('autoRefresh')),
-    confirmDestructiveActions: Boolean(settingsStore.get('confirmDestructiveActions')),
+    theme: sanitizeTheme(readStoredSetting('theme')) || 'dark',
+    appIconTheme: sanitizeAppIconTheme(readStoredSetting('appIconTheme')) || 'dark',
+    defaultViewMode: sanitizeViewMode(readStoredSetting('defaultViewMode')) || 'grid',
+    autoRefresh: Boolean(readStoredSetting('autoRefresh')),
+    confirmDestructiveActions: Boolean(readStoredSetting('confirmDestructiveActions')),
     hubPath: getMasterPath() || DEFAULT_HUB,
     hubPathSource: getHubPathSource(),
     hiddenAppIds,
@@ -305,31 +312,31 @@ export function updateAppSettings(patch: AppSettingsPatch): AppSettings {
     if (requestedHubPath !== getMasterPath()) {
       moveHubDirectory(requestedHubPath)
       setStoredHubPath(requestedHubPath)
-      settingsStore.set('hubSetupPromptHandled', true)
+      writeStoredSetting('hubSetupPromptHandled', true)
     }
   }
 
   const nextTheme = sanitizeTheme(patch.theme)
   if (nextTheme) {
-    settingsStore.set('theme', nextTheme)
+    writeStoredSetting('theme', nextTheme)
   }
 
   const nextAppIconTheme = sanitizeAppIconTheme(patch.appIconTheme)
   if (nextAppIconTheme) {
-    settingsStore.set('appIconTheme', nextAppIconTheme)
+    writeStoredSetting('appIconTheme', nextAppIconTheme)
   }
 
   const nextViewMode = sanitizeViewMode(patch.defaultViewMode)
   if (nextViewMode) {
-    settingsStore.set('defaultViewMode', nextViewMode)
+    writeStoredSetting('defaultViewMode', nextViewMode)
   }
 
   if (typeof patch.autoRefresh === 'boolean') {
-    settingsStore.set('autoRefresh', patch.autoRefresh)
+    writeStoredSetting('autoRefresh', patch.autoRefresh)
   }
 
   if (typeof patch.confirmDestructiveActions === 'boolean') {
-    settingsStore.set('confirmDestructiveActions', patch.confirmDestructiveActions)
+    writeStoredSetting('confirmDestructiveActions', patch.confirmDestructiveActions)
   }
 
   if (patch.hiddenAppIds) {
@@ -341,7 +348,7 @@ export function updateAppSettings(patch: AppSettingsPatch): AppSettings {
           .filter((id) => validIds.has(id))
       )
     )
-    settingsStore.set('hiddenAppIds', hiddenAppIds)
+    writeStoredSetting('hiddenAppIds', hiddenAppIds)
   }
 
 

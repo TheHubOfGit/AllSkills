@@ -121,14 +121,20 @@ app.on('before-quit', async (event) => {
   app.quit()
 })
 
+const IGNORED_PATH_RE = /(?:^|[/\\])(?:node_modules|\.git)(?:[/\\]|$)|manifest\.json\..*\.tmp$/
+let watchedTrashDir = ''
+let watchedPaths = new Set<string>()
+
 function startFileWatcher(): void {
-  const dirs = [getMasterPath(), ...getAllAppSkillDirs()]
+  const masterPath = getMasterPath()
+  watchedTrashDir = join(masterPath, '.trash')
+  const dirs = [masterPath, ...getAllAppSkillDirs()]
   watchedPaths = new Set(dirs)
 
   fileWatcher = watch(dirs, {
     ignoreInitial: true,
     followSymlinks: false,
-    ignored: (candidate) => candidate.includes(`${join(getMasterPath(), ".trash")}`) || /(?:^|[/\\])(?:node_modules|\.git)(?:[/\\]|$)/.test(candidate) || /manifest\.json\..*\.tmp$/.test(candidate),
+    ignored: (candidate) => candidate.includes(watchedTrashDir) || IGNORED_PATH_RE.test(candidate),
     depth: 4,
     ignorePermissionErrors: true
   })
@@ -155,14 +161,17 @@ function startFileWatcher(): void {
   fileWatcher.on('error', (error) => console.error('Skill watcher error:', error))
 }
 
-let watchedPaths = new Set<string>()
 function updateWatchedPaths(): void {
   if (!fileWatcher || isQuitting) return
-  const next = new Set([getMasterPath(), ...getAllAppSkillDirs()])
+  const masterPath = getMasterPath()
+  watchedTrashDir = join(masterPath, '.trash')
+  const next = new Set([masterPath, ...getAllAppSkillDirs()])
   const previous = watchedPaths.size ? watchedPaths : new Set(fileWatcher.getWatched ? Object.keys(fileWatcher.getWatched()) : [])
   const removed = [...previous].filter((directory) => !next.has(directory))
   fileWatcher.add([...next])
   if (removed.length) fileWatcher.unwatch(removed)
   watchedPaths = next
-  mainWindow?.webContents.send('skills:changed')
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('skills:changed')
+  }
 }

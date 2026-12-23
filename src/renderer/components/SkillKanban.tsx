@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Unlink } from 'lucide-react'
 import { AppIcon } from './AppIcon'
 import { SkillCard } from './SkillCard'
@@ -24,7 +24,7 @@ interface KanbanPlacement {
   scopedApp?: string
 }
 
-export function SkillKanban({
+export const SkillKanban = memo(function SkillKanban({
   onInspect,
   skills,
   apps,
@@ -39,28 +39,31 @@ export function SkillKanban({
   onRevealPath
 }: SkillKanbanProps) {
   const [limits, setLimits] = useState<Record<string, number>>({})
-  const columns: Record<string, KanbanPlacement[]> = {}
-  for (const app of apps) {
-    columns[app] = []
-  }
-  columns['unlinked'] = []
-
-  for (const skill of skills) {
-    let appearsInAnyAppColumn = false
-
+  const { columns, allColumns } = useMemo(() => {
+    const grouped: Record<string, KanbanPlacement[]> = {}
     for (const app of apps) {
-      if (skill.links[app] || skill.inactive.includes(app)) {
-        columns[app].push({ skill, scopedApp: app })
-        appearsInAnyAppColumn = true
+      grouped[app] = []
+    }
+    grouped['unlinked'] = []
+
+    for (const skill of skills) {
+      let appearsInAnyAppColumn = false
+
+      for (const app of apps) {
+        if (skill.links[app] || skill.inactive.includes(app)) {
+          grouped[app].push({ skill, scopedApp: app })
+          appearsInAnyAppColumn = true
+        }
+      }
+
+      if (!appearsInAnyAppColumn) {
+        grouped['unlinked'].push({ skill })
       }
     }
 
-    if (!appearsInAnyAppColumn) {
-      columns['unlinked'].push({ skill })
-    }
-  }
-
-  const allColumns = (selectedApp ? [selectedApp] : [...apps, 'unlinked']).filter((col) => columns[col].length)
+    const ordered = (selectedApp ? [selectedApp] : [...apps, 'unlinked']).filter((col) => grouped[col]?.length)
+    return { columns: grouped, allColumns: ordered }
+  }, [skills, apps, selectedApp])
 
   if (loading) {
     return (
@@ -151,4 +154,4 @@ export function SkillKanban({
       })}
     </div>
   )
-}
+})

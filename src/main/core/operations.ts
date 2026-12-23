@@ -2,7 +2,7 @@ import * as path from 'path'
 import { randomUUID } from 'crypto'
 import * as os from 'os'
 import { FileTransaction, canonicalPath, linkLocation, linkPointsTo, managedPath, uniqueLinkPaths, validateName } from './safety'
-import { discoverReadOnlySkills, isReadOnlySkillPath } from './discovery'
+import { createReadOnlyPathChecker, discoverReadOnlySkills, isReadOnlySkillPath } from './discovery'
 import * as fs from 'fs-extra'
 import {
   DEFAULT_HUB,
@@ -35,16 +35,41 @@ import {
   listDir
 } from './platform'
 
-function appLinkPaths(app: string, linkName: string, savedPath?: string): string[] {
+function appLinkPaths(
+  app: string,
+  linkName: string,
+  savedPath?: string,
+  appIdSet?: Set<string>,
+  canonicalCache?: Map<string, string>
+): string[] {
   validateName(app, 'App identifier')
   validateName(linkName, 'Link name')
-  if (!getAppIds().includes(app)) throw new Error(`Unknown app '${app}'. Check Settings before retrying.`)
+  if (appIdSet ? !appIdSet.has(app) : !getAppIds().includes(app)) {
+    throw new Error(`Unknown app '${app}'. Check Settings before retrying.`)
+  }
   const paths = getAppLinkPaths(app, linkName)
   // Only operate on destinations belonging to this app's configured directories.
   if (savedPath && !paths.some((candidate) => path.resolve(candidate) === path.resolve(savedPath))) {
     throw new Error(`The saved link for '${app}' is outside its configured skill directories.`)
   }
-  return uniqueLinkPaths(paths)
+  return uniqueLinkPaths(paths, canonicalCache)
+}
+
+const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true })
+const DESCRIPTION_INITIAL_BYTES = 8 * 1024
+const DESCRIPTION_MAX_BYTES = 256 * 1024
+const DESCRIPTION_CACHE_LIMIT = 2048
+
+function compareDirentNames(a: fs.Dirent, b: fs.Dirent): number {
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+}
+
+function readDirents(dirPath: string): fs.Dirent[] {
+  try {
+    return fs.readdirSync(dirPath, { withFileTypes: true })
+  } catch {
+    return []
+  }
 }
 
 const loadManifestFromPath = loadManifestFile
@@ -120,13 +145,25 @@ export function initHub(options?: { migrateLegacy?: boolean }): string {
   return hub
 }
 
-export function importSkill(sourcePath: string, _force: boolean = false): string {
+interface ImportBatchContext {
+  manifest: Manifest
+  hub: string
+  realHub: string
+  appIdSet: Set<string>
+  canonicalCache: Map<string, string>
+  isReadOnly: (candidate: string) => boolean
+  transactions: FileTransaction[]
+}
+
+function importSkillInternal(sourcePath: string, batch?: ImportBatchContext): string {
   if (typeof sourcePath !== 'string' || !sourcePath.trim()) throw new Error('Choose a skill file or directory.')
   const expanded = sourcePath.trim().replace(/^~(?=[/\\]|$)/, os.homedir())
   const source = path.resolve(expanded)
-  if (isReadOnlySkillPath(source)) throw new Error('This skill is managed by Antigravity or one of its plugins. Copy it outside that installation before importing a separate version.')
-  const hub = path.resolve(getMasterPath())
-  const realSource = canonicalPath(source), realHub = canonicalPath(hub)
+  const isReadOnly = batch ? batch.isReadOnly : isReadOnlySkillPath
+  if (isReadOnly(source)) throw new Error('This skill is managed by Antigravity or one of its plugins. Copy it outside that installation before importing a separate version.')
+  const hub = batch ? batch.hub : path.resolve(getMasterPath())
+  const realSource = canonicalPath(source, batch?.canonicalCache)
+  const realHub = batch ? batch.realHub : canonicalPath(hub)
   if (realSource === realHub || realSource.startsWith(realHub + path.sep) || realHub.startsWith(realSource + path.sep)) {
     throw new Error('Choose a skill outside the shared hub, not the hub or its parent directory.')
   }
@@ -134,13 +171,14 @@ export function importSkill(sourcePath: string, _force: boolean = false): string
   if (!pathExists(source)) throw new Error(`Source does not exist: ${source}`)
   const stat = fs.statSync(source)
   if (!stat.isDirectory() && !stat.isFile()) throw new Error('Only regular files and directories can be imported.')
-  if (!fs.existsSync(path.join(hub, 'manifest.json'))) throw new Error('Initialize your skill hub from Settings before importing.')
-  const manifest = loadManifest()
+  if (!batch && !fs.existsSync(path.join(hub, 'manifest.json'))) throw new Error('Initialize your skill hub from Settings before importing.')
+  const manifest = batch ? batch.manifest : loadManifest()
   const isDir = stat.isDirectory()
-  const skillName = isDir ? getBaseName(source) : getStem(source).toLowerCase()
+  const baseName = getBaseName(source)
+  const skillName = isDir ? baseName : getStem(source).toLowerCase()
   validateName(skillName)
-  validateName(getBaseName(source), 'File name')
-  const dest = path.join(hub, getBaseName(source))
+  validateName(baseName, 'File name')
+  const dest = path.join(hub, baseName)
   if (manifest.skills[skillName] || pathExists(dest)) {
     throw new Error(`A skill named '${skillName}' already exists in the hub. Rename the incoming skill before importing. Both copies have been preserved.`)
   }
@@ -149,20 +187,35 @@ export function importSkill(sourcePath: string, _force: boolean = false): string
     throw new Error('Select a skill directly inside the app skill directory, not a nested resource.')
   }
   const transaction = new FileTransaction()
-  return transaction.run(() => {
+  const addedSkill = transaction.run(() => {
     transaction.move(source, dest)
-    addSkill(manifest, skillName, isDir ? 'directory' : 'file', getBaseName(dest) + (isDir ? '/' : ''))
+    const entryPath = baseName + (isDir ? '/' : '')
     if (app) {
-      const paths = appLinkPaths(app, getBaseName(source))
+      const paths = appLinkPaths(app, baseName, undefined, batch?.appIdSet, batch?.canonicalCache)
       for (const link of paths) transaction.link(dest, link)
+      addSkill(manifest, skillName, isDir ? 'directory' : 'file', entryPath)
       addLink(manifest, skillName, app, paths[0])
     } else {
       transaction.link(dest, source)
+      addSkill(manifest, skillName, isDir ? 'directory' : 'file', entryPath)
       manifest.skills[skillName].sourceLinks = [source]
     }
-    saveManifest(manifest)
+    if (!batch) {
+      try {
+        saveManifest(manifest)
+      } catch (error) {
+        delete manifest.skills[skillName]
+        throw error
+      }
+    }
     return skillName
   })
+  if (batch) batch.transactions.push(transaction)
+  return addedSkill
+}
+
+export function importSkill(sourcePath: string, _force: boolean = false): string {
+  return importSkillInternal(sourcePath)
 }
 
 export interface BatchResult {
@@ -171,24 +224,62 @@ export interface BatchResult {
 }
 
 export function importAll(appFilter?: string): BatchResult & { imported: string[] } {
-  loadManifest()
-  const apps = appFilter ? [appFilter] : getAppIds()
-  if (apps.some((app) => !getAppIds().includes(app))) throw new Error('Unknown app. Check Settings before importing.')
+  const hub = path.resolve(getMasterPath())
+  if (!fs.existsSync(path.join(hub, 'manifest.json'))) throw new Error('Initialize your skill hub from Settings before importing.')
+  const manifest = loadManifest()
+  const allAppIds = getAppIds()
+  const appIdSet = new Set(allAppIds)
+  const apps = appFilter ? [appFilter] : allAppIds
+  if (apps.some((app) => !appIdSet.has(app))) throw new Error('Unknown app. Check Settings before importing.')
+
+  const canonicalCache = new Map<string, string>()
+  const batch: ImportBatchContext = {
+    manifest,
+    hub,
+    realHub: canonicalPath(hub, canonicalCache),
+    appIdSet,
+    canonicalCache,
+    isReadOnly: createReadOnlyPathChecker(canonicalCache),
+    transactions: []
+  }
+
   const imported: string[] = []
   const failures: BatchResult['failures'] = []
   const visited = new Set<string>()
   for (const app of apps) {
     for (const dir of getAppSkillDirs(app)) {
-      const location = canonicalPath(dir)
+      const location = canonicalPath(dir, canonicalCache)
       if (visited.has(location)) continue
       visited.add(location)
-      for (const name of listDir(dir).sort()) {
-        if (name.startsWith('.') || isSymlink(path.join(dir, name))) continue
-        try { imported.push(importSkill(path.join(dir, name))) }
-        catch (error) { failures.push({ name: `${app}: ${name}`, error: error instanceof Error ? error.message : String(error) }) }
+      const entries = readDirents(dir).sort(compareDirentNames)
+      for (const entry of entries) {
+        const name = entry.name
+        if (name.startsWith('.') || entry.isSymbolicLink()) continue
+        const itemPath = path.join(dir, name)
+        try {
+          imported.push(importSkillInternal(itemPath, batch))
+        } catch (error) {
+          failures.push({ name: `${app}: ${name}`, error: error instanceof Error ? error.message : String(error) })
+        }
       }
     }
   }
+
+  if (imported.length > 0) {
+    try {
+      saveManifest(manifest)
+    } catch (error) {
+      const rollbackErrors: string[] = []
+      for (let i = batch.transactions.length - 1; i >= 0; i -= 1) {
+        rollbackErrors.push(...batch.transactions[i].rollback())
+      }
+      if (rollbackErrors.length) {
+        throw new Error(`${String(error)}. Some changes could not be restored: ${rollbackErrors.join('; ')}`)
+      }
+      throw error
+    }
+  }
+
   return { imported, count: imported.length, failures }
 }
 
@@ -249,16 +340,59 @@ export function activateSkill(skill: string, app: string): void {
 }
 
 export function setAppPaused(app: string, paused: boolean): BatchResult {
-  if (!getAppIds().includes(app)) throw new Error(`Unknown app '${app}'.`)
+  const allAppIds = getAppIds()
+  const appIdSet = new Set(allAppIds)
+  if (!appIdSet.has(app)) throw new Error(`Unknown app '${app}'.`)
+  const hub = getMasterPath()
   const manifest = loadManifest()
+  const canonicalCache = new Map<string, string>()
   const result: BatchResult = { count: 0, failures: [] }
+  const transactions: FileTransaction[] = []
+
   for (const [name, entry] of Object.entries(manifest.skills)) {
-    if (!(paused ? entry.links[app] : entry.inactive?.[app])) continue
+    const active = entry.links[app]
+    const inactive = entry.inactive?.[app]
+    if (!(paused ? active : inactive)) continue
     try {
-      if (paused) deactivateSkill(name, app)
-      else activateSkill(name, app)
+      validateName(name)
+      const target = managedPath(hub, entry.path)
+      const transaction = new FileTransaction()
+      if (paused) {
+        transaction.run(() => {
+          for (const link of appLinkPaths(app, getBaseName(active), active, appIdSet, canonicalCache)) {
+            transaction.removeLink(link, target)
+          }
+          deactivateLink(manifest, name, app)
+        })
+      } else {
+        if (!fs.existsSync(target)) throw new Error(`Master skill path does not exist: ${target}`)
+        const linkName = getBaseName(inactive!)
+        const paths = appLinkPaths(app, linkName, undefined, appIdSet, canonicalCache)
+        transaction.run(() => {
+          for (const link of paths) transaction.link(target, link)
+          addLink(manifest, name, app, paths[0])
+        })
+      }
+      transactions.push(transaction)
       result.count++
-    } catch (error) { result.failures.push({ name, error: error instanceof Error ? error.message : String(error) }) }
+    } catch (error) {
+      result.failures.push({ name, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  if (result.count > 0) {
+    try {
+      saveManifest(manifest)
+    } catch (error) {
+      const rollbackErrors: string[] = []
+      for (let i = transactions.length - 1; i >= 0; i -= 1) {
+        rollbackErrors.push(...transactions[i].rollback())
+      }
+      if (rollbackErrors.length) {
+        throw new Error(`${String(error)}. Some changes could not be restored: ${rollbackErrors.join('; ')}`)
+      }
+      throw error
+    }
   }
   return result
 }
@@ -363,34 +497,91 @@ export interface SyncResults {
   failures: Array<{ name: string; error: string }>
 }
 
-function linkPathsForInspection(app: string, saved: string): string[] {
-  return uniqueLinkPaths([saved, ...(getAppIds().includes(app) ? getAppLinkPaths(app, getBaseName(saved)) : [])])
+function linkPathsForInspection(
+  app: string,
+  saved: string,
+  appIdSet?: Set<string>,
+  canonicalCache?: Map<string, string>,
+  appDirsCache?: Map<string, Array<{ dir: string; realDir: string }>>
+): Array<{ link: string; location: string }> {
+  const savedDir = path.dirname(saved)
+  const baseName = path.basename(saved)
+  const savedRealDir = canonicalPath(savedDir, canonicalCache)
+  const savedLocation = path.join(savedRealDir, baseName)
+  const result: Array<{ link: string; location: string }> = [{ link: saved, location: savedLocation }]
+  const seen = new Set<string>([savedLocation])
+
+  const hasApp = appIdSet ? appIdSet.has(app) : getAppIds().includes(app)
+  if (!hasApp) return result
+
+  let appDirs = appDirsCache?.get(app)
+  if (!appDirs) {
+    appDirs = getAppSkillDirs(app).map((dir) => ({ dir, realDir: canonicalPath(dir, canonicalCache) }))
+    appDirsCache?.set(app, appDirs)
+  }
+  for (let i = 0; i < appDirs.length; i += 1) {
+    const { dir, realDir } = appDirs[i]
+    const location = path.join(realDir, baseName)
+    if (seen.has(location)) continue
+    seen.add(location)
+    result.push({ link: path.join(dir, baseName), location })
+  }
+  return result
 }
 
-function findOrphans(manifest: Manifest): OrphanInfo[] {
-  const tracked = new Set<string>()
-  for (const entry of Object.values(manifest.skills)) {
-    for (const [app, saved] of Object.entries(entry.links)) {
-      for (const link of linkPathsForInspection(app, saved)) tracked.add(linkLocation(link))
+function findOrphans(
+  manifest: Manifest,
+  canonicalCache: Map<string, string> = new Map(),
+  appIds: string[] = getAppIds(),
+  appIdSet: Set<string> = new Set(appIds),
+  precomputedTracked?: Set<string>,
+  appDirsCache?: Map<string, Array<{ dir: string; realDir: string }>>
+): OrphanInfo[] {
+  let tracked = precomputedTracked
+  if (!tracked) {
+    tracked = new Set<string>()
+    for (const entry of Object.values(manifest.skills)) {
+      for (const [app, saved] of Object.entries(entry.links)) {
+        for (const item of linkPathsForInspection(app, saved, appIdSet, canonicalCache, appDirsCache)) {
+          tracked.add(item.location)
+        }
+      }
     }
   }
   const orphans: OrphanInfo[] = []
-  for (const app of getAppIds()) {
+  for (const app of appIds) {
     const seen = new Set<string>()
-    for (const dir of getAppSkillDirs(app)) {
-      for (const name of listDir(dir).sort()) {
-        const item = path.join(dir, name)
-        const location = linkLocation(item)
-        if (name.startsWith('.') || tracked.has(location) || seen.has(location)) continue
+    const dirs = appDirsCache?.get(app) ?? getAppSkillDirs(app).map((dir) => ({ dir, realDir: canonicalPath(dir, canonicalCache) }))
+    for (const { dir, realDir } of dirs) {
+      const entries = readDirents(dir).sort(compareDirentNames)
+      for (const entry of entries) {
+        const name = entry.name
+        if (name.startsWith('.')) continue
+        const location = path.join(realDir, name)
+        if (tracked.has(location) || seen.has(location)) continue
         seen.add(location)
-        orphans.push({ name, app, path: item, isSymlink: isSymlink(item), description: getSkillDescription(item) })
+        const item = path.join(dir, name)
+        const isSym = entry.isSymbolicLink()
+        orphans.push({
+          name,
+          app,
+          path: item,
+          isSymlink: isSym,
+          description: getSkillDescription(item, isSym ? undefined : entry.isDirectory())
+        })
       }
     }
     for (const skill of discoverReadOnlySkills(app)) {
-      const location = linkLocation(skill.path)
+      const location = linkLocation(skill.path, canonicalCache)
       if (seen.has(location) || tracked.has(location)) continue
       seen.add(location)
-      orphans.push({ ...skill, app, isSymlink: isSymlink(skill.path), description: getSkillDescription(skill.path), readOnly: true })
+      orphans.push({
+        ...skill,
+        app,
+        isSymlink: isSymlink(skill.path),
+        description: getSkillDescription(skill.path),
+        readOnly: true
+      })
     }
   }
   return orphans
@@ -398,19 +589,30 @@ function findOrphans(manifest: Manifest): OrphanInfo[] {
 
 export function syncAll(fix = false): SyncResults {
   const manifest = loadManifest()
+  const hub = getMasterPath()
+  const appIds = getAppIds()
+  const appIdSet = new Set(appIds)
+  const canonicalCache = new Map<string, string>()
+  const appDirsCache = new Map<string, Array<{ dir: string; realDir: string }>>()
+  const tracked = new Set<string>()
   const results: SyncResults = { healthy: [], broken: [], missing: [], fixed: [], orphans: [], failures: [] }
   for (const [name, entry] of Object.entries(manifest.skills)) {
-    const target = managedPath(getMasterPath(), entry.path)
+    const target = managedPath(hub, entry.path)
     const sourceExists = fs.existsSync(target)
     if (!sourceExists) results.missing.push(`${name}: source missing (${target})`)
+    const targetRealPath = sourceExists ? canonicalCache.get(target) : undefined
     for (const [app, saved] of Object.entries(entry.links)) {
-      for (const link of linkPathsForInspection(app, saved)) {
+      for (const { link, location } of linkPathsForInspection(app, saved, appIdSet, canonicalCache, appDirsCache)) {
+        tracked.add(location)
         const label = `${name} → ${app} (${link})`
-        if (sourceExists && linkPointsTo(link, target)) { results.healthy.push(label); continue }
+        if (sourceExists && linkPointsTo(link, target, targetRealPath)) {
+          results.healthy.push(label)
+          continue
+        }
         results.broken.push(label)
         if (fix && sourceExists) {
           try {
-            appLinkPaths(app, getBaseName(saved), saved)
+            appLinkPaths(app, getBaseName(saved), saved, appIdSet, canonicalCache)
             const transaction = new FileTransaction()
             transaction.run(() => transaction.link(target, link, true))
             results.fixed.push(label)
@@ -419,7 +621,7 @@ export function syncAll(fix = false): SyncResults {
       }
     }
   }
-  results.orphans = findOrphans(manifest).map((orphan) => `${orphan.app}: ${orphan.name}`)
+  results.orphans = findOrphans(manifest, canonicalCache, appIds, appIdSet, tracked, appDirsCache).map((orphan) => `${orphan.app}: ${orphan.name}`)
   return results
 }
 
@@ -547,28 +749,57 @@ function extractDescriptionFromMarkdown(content: string): string {
 
 const descriptionCache = new Map<string, { stamp: string; description: string }>()
 
-function getSkillDescription(masterItem: string): string {
-  const candidateFiles = isDirectory(masterItem)
+function readDescriptionFromFd(filePath: string, fileSize: number): string {
+  const initialSize = Math.min(fileSize, DESCRIPTION_INITIAL_BYTES)
+  const buffer = Buffer.allocUnsafe(initialSize)
+  const fd = fs.openSync(filePath, 'r')
+  try {
+    const bytes = fs.readSync(fd, buffer, 0, initialSize, 0)
+    const initialText = buffer.subarray(0, bytes).toString('utf8')
+    const initialDescription = extractDescriptionFromMarkdown(initialText)
+    if (initialDescription || fileSize <= DESCRIPTION_INITIAL_BYTES) {
+      return initialDescription.slice(0, 4000)
+    }
+    const maxSize = Math.min(fileSize, DESCRIPTION_MAX_BYTES)
+    const fullBuffer = Buffer.allocUnsafe(maxSize)
+    buffer.copy(fullBuffer, 0, 0, bytes)
+    const extraBytes = fs.readSync(fd, fullBuffer, bytes, maxSize - bytes, bytes)
+    return extractDescriptionFromMarkdown(fullBuffer.subarray(0, bytes + extraBytes).toString('utf8')).slice(0, 4000)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+function getSkillDescription(masterItem: string, knownIsDir?: boolean): string {
+  const dir = knownIsDir ?? isDirectory(masterItem)
+  const candidateFiles = dir
     ? SKILL_MARKDOWN_FILENAMES.map((fileName) => path.join(masterItem, fileName))
     : [masterItem]
 
   for (const candidateFile of candidateFiles) {
-    if (!pathExists(candidateFile) || isDirectory(candidateFile)) {
+    let stat: fs.Stats
+    try {
+      stat = fs.statSync(candidateFile)
+    } catch {
       continue
     }
+    if (!stat.isFile()) continue
 
     try {
-      const stat = fs.statSync(candidateFile)
-      if (!stat.isFile()) continue
       const stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`
       const cached = descriptionCache.get(candidateFile)
-      if (cached?.stamp === stamp) return cached.description
-      const buffer = Buffer.alloc(Math.min(stat.size, 256 * 1024))
-      const fd = fs.openSync(candidateFile, 'r')
-      let bytes: number
-      try { bytes = fs.readSync(fd, buffer, 0, buffer.length, 0) } finally { fs.closeSync(fd) }
-      const description = extractDescriptionFromMarkdown(buffer.subarray(0, bytes).toString('utf8')).slice(0, 4000)
-      if (descriptionCache.size >= 512) descriptionCache.delete(descriptionCache.keys().next().value!)
+      if (cached && cached.stamp === stamp) {
+        // Refresh insertion order for LRU behavior.
+        descriptionCache.delete(candidateFile)
+        descriptionCache.set(candidateFile, cached)
+        if (cached.description) return cached.description
+        continue
+      }
+      const description = readDescriptionFromFd(candidateFile, stat.size)
+      if (descriptionCache.size >= DESCRIPTION_CACHE_LIMIT) {
+        const oldestKey = descriptionCache.keys().next().value
+        if (oldestKey !== undefined) descriptionCache.delete(oldestKey)
+      }
       descriptionCache.set(candidateFile, { stamp, description })
       if (description) {
         return description
@@ -603,24 +834,46 @@ export interface SkillsData {
 export function getSkillsData(): SkillsData {
   const manifest = loadManifest()
   const hub = getMasterPath()
+  const appIds = getAppIds()
+  const appIdSet = new Set(appIds)
+  const canonicalCache = new Map<string, string>()
+  const appDirsCache = new Map<string, Array<{ dir: string; realDir: string }>>()
+  const tracked = new Set<string>()
   let healthy = 0
   let broken = 0
   const skills: SkillInfo[] = Object.entries(manifest.skills)
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+    .sort(([a], [b]) => NAME_COLLATOR.compare(a, b))
     .map(([name, entry]) => {
       const target = managedPath(hub, entry.path)
       const sourceMissing = !fs.existsSync(target)
       const links: SkillInfo['links'] = {}
+      const targetRealPath = sourceMissing ? undefined : canonicalCache.get(target)
       for (const [app, saved] of Object.entries(entry.links)) {
-        const isHealthy = !sourceMissing && linkPathsForInspection(app, saved).every((link) => linkPointsTo(link, target))
+        const inspectionPaths = linkPathsForInspection(app, saved, appIdSet, canonicalCache, appDirsCache)
+        let isHealthy = !sourceMissing
+        for (let i = 0; i < inspectionPaths.length; i += 1) {
+          const item = inspectionPaths[i]
+          tracked.add(item.location)
+          if (isHealthy && !linkPointsTo(item.link, target, targetRealPath)) {
+            isHealthy = false
+          }
+        }
         links[app] = { path: saved, healthy: isHealthy }
         if (isHealthy) healthy++
         else broken++
       }
-      return { name, type: entry.type, path: entry.path, hubPath: target, sourceMissing,
-        description: sourceMissing ? '' : getSkillDescription(target), links, inactive: Object.keys(entry.inactive || {}) }
+      return {
+        name,
+        type: entry.type,
+        path: entry.path,
+        hubPath: target,
+        sourceMissing,
+        description: sourceMissing ? '' : getSkillDescription(target, entry.type === 'directory'),
+        links,
+        inactive: Object.keys(entry.inactive || {})
+      }
     })
-  const orphanDetails = findOrphans(manifest)
+  const orphanDetails = findOrphans(manifest, canonicalCache, appIds, appIdSet, tracked, appDirsCache)
   return { skills, total: skills.length, healthy, broken, orphans: orphanDetails.length, orphanDetails }
 }
 
@@ -630,21 +883,25 @@ export function getAppStatus(): Record<
 > {
   const manifest = loadManifest()
   const status: Record<string, { active: number; inactive: number; excluded: boolean }> = {}
+  const appIds = getAppIds()
+  for (const appName of appIds) {
+    status[appName] = { active: 0, inactive: 0, excluded: false }
+  }
 
-  for (const appName of getAppIds()) {
-    let activeCount = 0
-    let inactiveCount = 0
-
-    for (const entry of Object.values(manifest.skills)) {
-      if (entry.links[appName]) activeCount++
-      if (entry.inactive?.[appName]) inactiveCount++
+  for (const entry of Object.values(manifest.skills)) {
+    for (const appName of Object.keys(entry.links)) {
+      if (status[appName]) status[appName].active++
     }
-
-    status[appName] = {
-      active: activeCount,
-      inactive: inactiveCount,
-      excluded: activeCount === 0 && inactiveCount > 0
+    if (entry.inactive) {
+      for (const appName of Object.keys(entry.inactive)) {
+        if (status[appName]) status[appName].inactive++
+      }
     }
+  }
+
+  for (const appName of appIds) {
+    const entry = status[appName]
+    entry.excluded = entry.active === 0 && entry.inactive > 0
   }
 
   return status

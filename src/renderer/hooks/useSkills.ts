@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { AppStatus, BatchResult, IpcResult, SkillsData } from '../lib/types'
 import { previewSkills } from '../lib/preview'
 
@@ -9,9 +9,31 @@ function ensureOk<T extends IpcResult>(result: T): T {
   return result
 }
 
+function computeAppStatus(data: SkillsData | null, apps: string[]): Record<string, AppStatus> | null {
+  if (!data) return null
+  const status: Record<string, AppStatus> = {}
+  for (let i = 0; i < apps.length; i += 1) {
+    status[apps[i]] = { active: 0, inactive: 0, excluded: false }
+  }
+  for (let i = 0; i < data.skills.length; i += 1) {
+    const skill = data.skills[i]
+    for (const app in skill.links) {
+      if (status[app]) status[app].active++
+    }
+    for (let j = 0; j < skill.inactive.length; j += 1) {
+      const app = skill.inactive[j]
+      if (status[app]) status[app].inactive++
+    }
+  }
+  for (let i = 0; i < apps.length; i += 1) {
+    const entry = status[apps[i]]
+    entry.excluded = entry.active === 0 && entry.inactive > 0
+  }
+  return status
+}
+
 export function useSkills() {
   const [data, setData] = useState<SkillsData | null>(null)
-  const [appStatus, setAppStatus] = useState<Record<string, AppStatus> | null>(null)
   const [masterPath, setMasterPath] = useState('')
   const [apps, setApps] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
@@ -20,42 +42,52 @@ export function useSkills() {
   const [pendingCount, setPendingCount] = useState(0)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const mounted = useRef(false)
+  const configLoaded = useRef(false)
+  const refreshConfigAgain = useRef(false)
   const inFlight = useRef<Promise<void> | null>(null)
   const refreshAgain = useRef(false)
   const queue = useRef<Promise<unknown>>(Promise.resolve())
 
+  const appStatus = useMemo(() => computeAppStatus(data, apps), [data, apps])
+
   // Coalesce watcher bursts; a change during a fetch always gets one fresh pass.
-  const refresh = useCallback((): Promise<void> => {
+  const refresh = useCallback((includeConfig = false): Promise<void> => {
     refreshAgain.current = true
+    if (includeConfig) refreshConfigAgain.current = true
     if (inFlight.current) return inFlight.current
     const work = async () => {
       if (mounted.current) setRefreshing(true)
       try {
         while (refreshAgain.current && mounted.current) {
           refreshAgain.current = false
+          const shouldLoadConfig = !configLoaded.current || refreshConfigAgain.current
+          refreshConfigAgain.current = false
           if (!isDesktop) {
             setData(previewSkills)
-            const ids = ['gemini', 'cursor', 'claude', 'codex', 'copilot', 'openclaw', 'opencode', 'hermes']
-            setApps(ids)
-            setMasterPath('~/.allskills')
-            setAppStatus(Object.fromEntries(ids.map((app) => {
-              const active = previewSkills.skills.filter((skill) => skill.links[app]).length
-              const inactive = previewSkills.skills.filter((skill) => skill.inactive.includes(app)).length
-              return [app, { active, inactive, excluded: active === 0 && inactive > 0 }]
-            })))
-          } else {
-            const [skills, status, hub, catalog] = await Promise.all([
-              window.skillManager.getSkills(), window.skillManager.getAppStatus(),
-              window.skillManager.getMasterPath(), window.skillManager.getApps()
+            if (shouldLoadConfig) {
+              setApps(['gemini', 'cursor', 'claude', 'codex', 'copilot', 'openclaw', 'opencode', 'hermes'])
+              setMasterPath('~/.allskills')
+              configLoaded.current = true
+            }
+          } else if (shouldLoadConfig) {
+            const [skills, hub, catalog] = await Promise.all([
+              window.skillManager.getSkills(),
+              window.skillManager.getMasterPath(),
+              window.skillManager.getApps()
             ])
             if (!mounted.current) return
             ensureOk(skills)
-            ensureOk(status)
-            if (!skills.data || !status.data) throw new Error('The app returned an incomplete skill snapshot.')
+            if (!skills.data) throw new Error('The app returned an incomplete skill snapshot.')
             setData(skills.data)
-            setAppStatus(status.data)
             setMasterPath(hub)
             setApps(catalog.map((app) => app.id))
+            configLoaded.current = true
+          } else {
+            const skills = await window.skillManager.getSkills()
+            if (!mounted.current) return
+            ensureOk(skills)
+            if (!skills.data) throw new Error('The app returned an incomplete skill snapshot.')
+            setData(skills.data)
           }
           setError(null)
           setLastUpdated(new Date())
@@ -74,7 +106,7 @@ export function useSkills() {
 
   useEffect(() => {
     mounted.current = true
-    void refresh()
+    void refresh(true)
     const unsubscribe = isDesktop ? window.skillManager.onSkillsChanged(() => { void refresh() }) : undefined
     return () => { mounted.current = false; unsubscribe?.() }
   }, [refresh])

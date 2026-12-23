@@ -6,6 +6,8 @@ export default defineConfig({
   main: {
     build: {
       outDir: 'out/main',
+      target: 'node22',
+      minify: 'esbuild',
       rollupOptions: {
         external: ['electron', 'electron-store', 'fs-extra']
       }
@@ -13,13 +15,16 @@ export default defineConfig({
   },
   preload: {
     build: {
-      outDir: 'out/preload'
+      outDir: 'out/preload',
+      target: 'node22',
+      minify: 'esbuild'
     }
   },
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
     build: {
       outDir: resolve(__dirname, 'out/renderer'),
+      target: 'chrome130',
       minify: 'esbuild',
       rollupOptions: {
         input: resolve(__dirname, 'src/renderer/index.html')

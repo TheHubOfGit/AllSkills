@@ -382,7 +382,7 @@ export default function App() {
 
       setViewMode(result.data.defaultViewMode)
       setSettingsOpen(false)
-      await refresh()
+      await refresh(true)
     },
     [refresh, saveSettings, settings.hubPath, settings.hubPathSource]
   )
@@ -398,7 +398,7 @@ export default function App() {
         }
 
         setHubSetupOpen(false)
-        await Promise.all([refresh(), refreshSettings()])
+        await Promise.all([refresh(true), refreshSettings()])
 
         toast.success(
           migrateLegacy
@@ -492,16 +492,22 @@ export default function App() {
   const showManaged = !outside && !(error && !data) && (loading || filteredSkills.length > 0 || !filteredOrphans.length)
   const selectedStatus = filterApp ? appStatus?.[filterApp] : null
   const busy = mutating || Boolean(busyAction)
-  const selectScope = (app: string | null, showOutside = false) => {
+  const selectScope = useCallback((app: string | null, showOutside = false) => {
     setFilterApp(app)
     setStatusFilter(showOutside ? 'unmanaged' : 'all')
-    if (showOutside && sortOrder !== 'name-desc') setSortOrder('name')
-  }
+    if (showOutside) {
+      setSortOrder((current) => current === 'name-desc' ? current : 'name')
+    }
+  }, [])
+  const handleOpenLink = useCallback((skill: string, app?: string) => setLinkModal({ open: true, skill, app }), [])
+  const handleOpenRename = useCallback((skill: string) => setRenameModal({ open: true, skill }), [])
+  const handleOpenImport = useCallback(() => setImportModalOpen(true), [])
+  const handleOpenSettings = useCallback(() => setSettingsOpen(true), [])
 
   const libraryProps = {
     skills: filteredSkills, apps, appLabels, selectedApp: filterApp, loading: loading && !data,
-    onLink: (skill: string, app?: string) => setLinkModal({ open: true, skill, app }),
-    onRename: (skill: string) => setRenameModal({ open: true, skill }),
+    onLink: handleOpenLink,
+    onRename: handleOpenRename,
     onRemove: handleRemove, onRemoveLink: handlePause, onActivate: handleResume,
     onInspect: setInspectedSkill, onRevealPath: handleRevealPath
   }
@@ -521,7 +527,7 @@ export default function App() {
               outside={outside}
               outsideCount={visibleOrphans.length}
               onSelect={selectScope}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={handleOpenSettings}
             />
           </fieldset>
         }
@@ -530,8 +536,8 @@ export default function App() {
         onSync={handleSync}
         onFix={handleFix}
         onImportAll={handleImportAll}
-        onImport={() => setImportModalOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onImport={handleOpenImport}
+        onOpenSettings={handleOpenSettings}
         onRevealHubPath={() => handleRevealPath(masterPath)}
         onCopyHubPath={handleCopyHubPath}
         busyAction={busyAction || (mutating ? 'mutation' : null)}
@@ -599,11 +605,11 @@ export default function App() {
           )}
         </fieldset>
 
-        <div ref={results} id="library-results" key={viewMode}>
+        <div ref={results} id="library-results">
           <fieldset disabled={busy} className="min-w-0">
             {showManaged && (viewMode === 'grid' || (!filteredSkills.length && !loading) ? (
                 <SkillGrid {...libraryProps} onSelectApp={selectScope} hasActiveFilters={hasActiveFilters} onClearFilters={clearFilters}
-                  onImport={() => setImportModalOpen(true)} />
+                  onImport={handleOpenImport} />
               ) : <SkillKanban {...libraryProps} />)}
             {outside && !filteredOrphans.length && !loading && !error && (
               <section className="empty-state">

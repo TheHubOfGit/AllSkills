@@ -18,11 +18,21 @@ export function managedPath(hub: string, relative: string): string {
   return path.join(hub, name)
 }
 
-export function linkPointsTo(link: string, target: string): boolean {
-  if (!isSymlink(link)) return false
-  const rawTarget = path.resolve(path.dirname(link), fs.readlinkSync(link))
-  if (rawTarget === path.resolve(target)) return true
-  try { return fs.realpathSync(link) === fs.realpathSync(target) } catch { return false }
+export function linkPointsTo(link: string, target: string, targetRealPath?: string): boolean {
+  let linkTarget: string
+  try {
+    linkTarget = fs.readlinkSync(link)
+  } catch {
+    return false
+  }
+  const resolvedTarget = path.resolve(target)
+  const rawTarget = path.resolve(path.dirname(link), linkTarget)
+  if (rawTarget === resolvedTarget) return true
+  try {
+    return fs.realpathSync(link) === (targetRealPath ?? fs.realpathSync(resolvedTarget))
+  } catch {
+    return false
+  }
 }
 
 /** A synchronous journal: if any filesystem step or manifest commit fails,
@@ -59,12 +69,18 @@ export class FileTransaction {
     this.undo.push(() => fs.unlinkSync(link))
   }
 
+  rollback(): string[] {
+    const failures: string[] = []
+    for (let i = this.undo.length - 1; i >= 0; i -= 1) {
+      try { this.undo[i]() } catch (rollbackError) { failures.push(String(rollbackError)) }
+    }
+    this.undo.length = 0
+    return failures
+  }
+
   run<T>(work: () => T): T {
     try { return work() } catch (error) {
-      const failures: string[] = []
-      for (const undo of this.undo.reverse()) {
-        try { undo() } catch (rollbackError) { failures.push(String(rollbackError)) }
-      }
+      const failures = this.rollback()
       if (failures.length) throw new Error(`${String(error)}. Some changes could not be restored: ${failures.join('; ')}`)
       throw error
     }
@@ -72,8 +88,13 @@ export class FileTransaction {
 }
 
 /** Resolve symlinked ancestors even when the final destination does not exist. */
-export function canonicalPath(value: string): string {
-  let existing = path.resolve(value)
+export function canonicalPath(value: string, cache?: Map<string, string>): string {
+  const resolved = path.resolve(value)
+  if (cache) {
+    const cached = cache.get(resolved)
+    if (cached !== undefined) return cached
+  }
+  let existing = resolved
   const suffix: string[] = []
   while (!fs.existsSync(existing)) {
     const parent = path.dirname(existing)
@@ -81,18 +102,21 @@ export function canonicalPath(value: string): string {
     suffix.unshift(path.basename(existing))
     existing = parent
   }
-  return path.join(fs.realpathSync(existing), ...suffix)
+  const result = path.join(fs.realpathSync(existing), ...suffix)
+  if (cache) cache.set(resolved, result)
+  return result
 }
 
 /** Resolve directory aliases without resolving the skill symlink itself. */
-export function linkLocation(value: string): string {
-  return path.join(canonicalPath(path.dirname(value)), path.basename(value))
+export function linkLocation(value: string, cache?: Map<string, string>): string {
+  return path.join(canonicalPath(path.dirname(value), cache), path.basename(value))
 }
 
-export function uniqueLinkPaths(paths: string[]): string[] {
+export function uniqueLinkPaths(paths: string[], cache?: Map<string, string>): string[] {
+  if (paths.length <= 1) return paths
   const seen = new Set<string>()
   return paths.filter((candidate) => {
-    const location = linkLocation(candidate)
+    const location = linkLocation(candidate, cache)
     if (seen.has(location)) return false
     seen.add(location)
     return true

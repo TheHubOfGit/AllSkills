@@ -30,6 +30,9 @@ interface ConfigSettings {
 }
 
 const settingsStore = new ElectronStore<ConfigSettings>({ name: 'app-settings' })
+let storedHubPathLoaded = false
+let cachedStoredHubPath: string | undefined
+let cachedCustomApps: CustomAppDefinition[] | undefined
 
 export const DEFAULT_HUB = path.join(HOME, '.allskills')
 export const LEGACY_HUB = path.join(HOME, '.agents', 'skills')
@@ -78,9 +81,15 @@ export function normalizeHubPath(inputPath: string): string {
 }
 
 export function getStoredHubPath(): string | undefined {
+  if (storedHubPathLoaded) {
+    return cachedStoredHubPath
+  }
+
   const hubPath = settingsStore.get('hubPath')
+  storedHubPathLoaded = true
 
   if (!hubPath) {
+    cachedStoredHubPath = undefined
     return undefined
   }
 
@@ -89,11 +98,15 @@ export function getStoredHubPath(): string | undefined {
     settingsStore.set('hubPath', normalizedPath)
   }
 
-  return normalizedPath || undefined
+  cachedStoredHubPath = normalizedPath || undefined
+  return cachedStoredHubPath
 }
 
 export function setStoredHubPath(hubPath: string): void {
-  settingsStore.set('hubPath', normalizeHubPath(hubPath))
+  const normalizedPath = normalizeHubPath(hubPath)
+  settingsStore.set('hubPath', normalizedPath)
+  storedHubPathLoaded = true
+  cachedStoredHubPath = normalizedPath || undefined
 }
 
 export function getHubPathSource(): 'env' | 'custom' | 'default' {
@@ -232,11 +245,15 @@ export function normalizeCustomAppDefinitions(
 }
 
 export function getCustomAppDefinitions(): CustomAppDefinition[] {
-  try {
-    return normalizeCustomAppDefinitions(settingsStore.get('customApps'))
-  } catch {
-    return []
+  if (cachedCustomApps !== undefined) {
+    return cachedCustomApps
   }
+  try {
+    cachedCustomApps = normalizeCustomAppDefinitions(settingsStore.get('customApps'))
+  } catch {
+    cachedCustomApps = []
+  }
+  return cachedCustomApps
 }
 
 function applyCustomAppDefinitions(normalized: CustomAppDefinition[]): void {
@@ -257,6 +274,7 @@ function applyCustomAppDefinitions(normalized: CustomAppDefinition[]): void {
 export function setCustomAppDefinitions(definitions: CustomAppDefinition[]): void {
   const normalized = normalizeCustomAppDefinitions(definitions)
   applyCustomAppDefinitions(normalized)
+  cachedCustomApps = normalized
 
   settingsStore.set('customApps', normalized)
 }

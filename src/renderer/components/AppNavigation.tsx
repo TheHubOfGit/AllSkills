@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { FolderOpen, Layers, SlidersHorizontal } from 'lucide-react'
 import type { AppDefinition, AppStatus } from '../lib/types'
 import { AppIcon } from './AppIcon'
@@ -14,7 +15,7 @@ interface AppNavigationProps {
   onOpenSettings: () => void
 }
 
-export function AppNavigation({
+export const AppNavigation = memo(function AppNavigation({
   apps, appStatus, selectedApp, totalSkills, outside, outsideCount, discoveredCounts, onSelect, onOpenSettings
 }: AppNavigationProps) {
   return (
@@ -51,4 +52,4 @@ export function AppNavigation({
       </div>
     </nav>
   )
-}
+})

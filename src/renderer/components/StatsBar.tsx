@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { SkillStatus, StatusFilter } from '../lib/skill-filters'
 
 interface StatsBarProps {
@@ -12,7 +13,7 @@ const filters = [
   ['missing', 'Missing source'], ['unlinked', 'Unlinked']
 ] as const
 
-export function StatsBar({ counts, loading, activeFilter, onFilterChange }: StatsBarProps) {
+export const StatsBar = memo(function StatsBar({ counts, loading, activeFilter, onFilterChange }: StatsBarProps) {
   return (
     <section className="stat-filters" aria-label="Filter by skill status" aria-busy={loading}>
       {filters.map(([id, label]) => {
@@ -27,4 +28,4 @@ export function StatsBar({ counts, loading, activeFilter, onFilterChange }: Stat
       })}
     </section>
   )
-}
+})
