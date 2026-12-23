@@ -29,6 +29,8 @@ pub struct Metadata {
     pub full_chars: usize,
     pub issues: Vec<Issue>,
     pub references: Vec<String>,
+    /// References whose line also names something that could be the skill holding them.
+    borrowed: Vec<(String, String)>,
 }
 
 macro_rules! pattern {
@@ -124,6 +126,23 @@ fn percent_decode(value: &str) -> Option<String> {
     String::from_utf8(result).ok()
 }
 
+/// Drops lines contrasting a good and a bad example, whose paths are made up.
+fn without_examples(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let bad = |index: Option<usize>| index.and_then(|index| lines.get(index)).is_some_and(|line| line.contains('❌'));
+    lines.iter().enumerate()
+        .filter(|(index, line)| !bad(Some(*index)) && !(line.contains('✅') && (bad(index.checked_sub(1)) || bad(Some(index + 1)))))
+        .map(|(_, line)| format!("{line}\n")).collect()
+}
+
+/// Pairs such as "`agents-sdk` skill, its `references/mcp.md`".
+fn find_borrowed(body: &str) -> Vec<(String, String)> {
+    without_code_blocks(body).lines().flat_map(|line| {
+        let names: Vec<&str> = INLINE_CODE.find_iter(line).map(|code| code.as_str().trim_matches('`')).filter(|code| NAME.is_match(code)).collect();
+        CODE_FILE.captures_iter(line).flat_map(|file| names.iter().map(|name| (file[1].trim_start_matches("./").to_string(), name.to_string())).collect::<Vec<_>>()).collect::<Vec<_>>()
+    }).collect()
+}
+
 /// Local files a skill's instructions point at. Placeholders and examples in code blocks are ignored.
 fn find_references(body: &str) -> Vec<String> {
     let text = without_code_blocks(body);
@@ -149,7 +168,7 @@ fn find_references(body: &str) -> Vec<String> {
         // "[title](URL)" is a template, not a file.
         if link[1].contains(['.', '/']) { add(&link[1]) }
     }
-    for code in CODE_FILE.captures_iter(&text) { add(&code[1]) }
+    for code in CODE_FILE.captures_iter(&without_examples(&text)) { add(&code[1]) }
     found
 }
 
@@ -209,6 +228,7 @@ pub fn parse(content: &str) -> Metadata {
         listed_chars: length(&name) + length(&shown) + length(&when_to_use),
         description: shorten(&shown, 4000),
         references: find_references(body),
+        borrowed: find_borrowed(body),
         full_chars: 0,
         name,
         issues,
@@ -282,7 +302,8 @@ pub fn issues(item: &Path, is_directory: bool, metadata: &Metadata) -> Vec<Issue
         issues.push(Issue::new("warning", "name-mismatch", format!("The name '{}' doesn't match its {place}, '{folder}'.", metadata.name)));
     }
     if is_directory {
-        let missing: Vec<&str> = metadata.references.iter().filter(|reference| !item.join(reference).exists()).map(String::as_str).collect();
+        let elsewhere = |reference: &String| metadata.borrowed.iter().any(|(file, skill)| file == reference && item.with_file_name(skill).join(file).exists());
+        let missing: Vec<&str> = metadata.references.iter().filter(|reference| !item.join(reference).exists() && !elsewhere(reference)).map(String::as_str).collect();
         if !missing.is_empty() {
             let more = if missing.len() > 3 { format!(" and {} more", missing.len() - 3) } else { String::new() };
             issues.push(Issue::new("warning", "reference-missing", format!("The instructions mention files that aren't in the skill: {}{more}.", missing[..missing.len().min(3)].join(", "))));
@@ -331,5 +352,27 @@ mod tests {
     fn finds_only_real_references() {
         let body = "[a](docs/a%20b.md#x) [t](URL) [w](https://x.y) [up](../z.md) `scripts/run.sh` `[c](c.md)`\n````md\n[no](no.md)\n```\n[no](no2.md)\n````\n<a> [b](<b c.md>)";
         assert_eq!(find_references(body), ["docs/a b.md", "b c.md", "scripts/run.sh"]);
+    }
+
+    #[test]
+    fn made_up_example_paths_are_not_references() {
+        let body = "- ✅ Use: `scripts/helper.py`\n- ❌ Avoid: `scripts/other.py`\n\n- ✅ Run `scripts/real.sh`\n";
+        assert_eq!(find_references(body), ["scripts/real.sh"]);
+    }
+
+    #[test]
+    fn a_file_in_another_skill_is_missing_only_if_that_skill_lacks_it() {
+        let root = std::env::temp_dir().join(format!("allskills-borrowed-{}", crate::core::new_id()));
+        std::fs::create_dir_all(root.join("tools/references")).unwrap();
+        std::fs::create_dir_all(root.join("guide")).unwrap();
+        std::fs::write(root.join("tools/references/a.md"), "x").unwrap();
+        let codes = |line: &str| {
+            let metadata = parse(&format!("---\nname: guide\ndescription: Guides.\n---\n{line}\n"));
+            issues(&root.join("guide"), true, &metadata).iter().map(|issue| issue.code).collect::<Vec<_>>()
+        };
+        assert!(codes("Use the `tools` skill, its `references/a.md`.").is_empty());
+        assert_eq!(codes("Use the `tools` skill, its `references/b.md`."), ["reference-missing"]);
+        assert_eq!(codes("Read `references/a.md`."), ["reference-missing"]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
