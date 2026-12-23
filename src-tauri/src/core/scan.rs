@@ -370,8 +370,7 @@ mod tests {
         std::fs::create_dir_all(hub.join("good")).unwrap();
         std::fs::create_dir_all(&app_dir).unwrap();
         std::fs::write(hub.join("good/SKILL.md"), "---\nname: good\ndescription: ok\n---\n").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(hub.join("good"), app_dir.join("good")).unwrap();
+        crate::core::transaction::Transaction::run(|t| t.link(&hub.join("good"), &app_dir.join("good"), false)).unwrap();
         let good_link = app_dir.join("good").to_string_lossy().into_owned();
         let broken_link = app_dir.join("broken").to_string_lossy().into_owned();
         let raw = serde_json::json!({
