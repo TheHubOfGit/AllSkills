@@ -163,20 +163,25 @@ fn discover(app: &App) -> Vec<(String, PathBuf, RootKind)> {
 }
 
 /// Folders installed by an app's own packages, which are never imported.
-pub struct ReadOnly { roots: Vec<PathBuf>, real: Vec<PathBuf> }
+pub struct ReadOnly { roots: Vec<(PathBuf, String)>, real: Vec<(PathBuf, String)> }
 
 impl ReadOnly {
     pub fn new(config: &Config, cache: &mut Cache) -> Result<Self> {
-        let roots: Vec<PathBuf> = config.apps.iter().flat_map(|app| &app.discovery_roots).map(|root| root.path.clone()).collect();
+        let roots: Vec<(PathBuf, String)> = config.apps.iter()
+            .flat_map(|app| app.discovery_roots.iter().map(|root| (root.path.clone(), app.label.clone()))).collect();
         // A linked plugin may live in a package cache outside its registration root.
-        let packages = config.apps.iter().flat_map(discover).map(|(_, path, _)| path);
-        let real = roots.iter().cloned().chain(packages).map(|path| canonical(&path, cache)).collect::<Result<_>>()?;
+        // A link in a built-in folder says nothing about who owns the skill it points to.
+        let packages = config.apps.iter().flat_map(|app| discover(app).into_iter()
+            .filter(|(_, _, source)| *source != RootKind::BuiltIn).map(|(_, path, _)| (path, app.label.clone())));
+        let real = roots.iter().cloned().chain(packages).map(|(path, label)| Ok((canonical(&path, cache)?, label))).collect::<Result<_>>()?;
         Ok(Self { roots, real })
     }
 
-    pub fn contains(&self, path: &Path, cache: &mut Cache) -> Result<bool> {
+    /// The name of the app whose package holds this path, if any.
+    pub fn owner(&self, path: &Path, cache: &mut Cache) -> Result<Option<&str>> {
         let real = canonical(path, cache)?;
-        Ok(self.roots.iter().any(|root| path.starts_with(root)) || self.real.iter().any(|root| real.starts_with(root)))
+        Ok(self.roots.iter().find(|(root, _)| path.starts_with(root)).or_else(|| self.real.iter().find(|(root, _)| real.starts_with(root)))
+            .map(|(_, label)| label.as_str()))
     }
 }
 

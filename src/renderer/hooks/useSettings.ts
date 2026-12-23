@@ -19,7 +19,9 @@ const previewAppCatalog: AppDefinition[] = [
     { path: '~/.gemini/antigravity-cli/skills', source: 'cli' },
     { path: '~/.gemini/antigravity-cli/plugins', source: 'plugin' }
   ] },
-  { id: 'cursor', label: 'Cursor', primary: '~/.cursor/skills-cursor', paths: ['~/.cursor/skills-cursor'], source: 'built-in' },
+  { id: 'cursor', label: 'Cursor', primary: '~/.cursor/skills', paths: ['~/.cursor/skills'], source: 'built-in', discoveryRoots: [
+    { path: '~/.cursor/skills-cursor', source: 'built-in' }
+  ] },
   { id: 'claude', label: 'Claude', primary: '~/.claude/skills', paths: ['~/.claude/skills'], source: 'built-in' },
   { id: 'codex', label: 'Codex', primary: '~/.codex/skills', paths: ['~/.codex/skills'], source: 'built-in' },
   { id: 'copilot', label: 'Copilot', primary: '~/.copilot/skills', paths: ['~/.copilot/skills'], source: 'built-in' },

@@ -69,8 +69,11 @@ fn built_in(home: &Path) -> Vec<App> {
         (".gemini/antigravity-cli/skills", RootKind::Cli),
         (".gemini/antigravity-cli/plugins", RootKind::Plugin),
     ].map(|(path, source)| DiscoveryRoot { path: normalize(&home.join(path)), source }).into();
-    let mut cursor = app("cursor", "Cursor", &[".cursor/skills-cursor"]);
-    cursor.also_reads = Some(normalize(&home.join(".cursor/skills")));
+    // Cursor rewrites its built-in folder itself. Earlier versions made links there, and those still work.
+    let mut cursor = app("cursor", "Cursor", &[".cursor/skills"]);
+    let built_in = normalize(&home.join(".cursor/skills-cursor"));
+    cursor.discovery_roots = vec![DiscoveryRoot { path: built_in.clone(), source: RootKind::BuiltIn }];
+    cursor.also_reads = Some(built_in);
     vec![
         antigravity,
         cursor,
@@ -81,6 +84,20 @@ fn built_in(home: &Path) -> Vec<App> {
         app("opencode", "OpenCode", &[".config/opencode/skills"]),
         app("hermes", "Hermes", &[".hermes/skills"]),
     ]
+}
+
+/// The built-in apps, given the saved custom ones. Someone may have added Cursor's folder as a custom app
+/// before it was built in. It stays theirs, because a folder can't belong to two apps.
+fn known_apps(home: &Path, custom: Option<&Value>) -> Vec<App> {
+    let mut apps = built_in(home);
+    let claimed = |folder: &Path| custom.and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|item| expand(home, item.get("path")?.as_str()?)).any(|path| path == folder);
+    if let Some(cursor) = apps.iter_mut().find(|app| app.id == "cursor" && claimed(&app.primary)) {
+        cursor.primary = cursor.discovery_roots.remove(0).path;
+        cursor.paths = vec![cursor.primary.clone()];
+        cursor.also_reads = None;
+    }
+    apps
 }
 
 fn custom_apps(home: &Path, known: &[App], value: &Value) -> Result<Vec<App>> {
@@ -120,7 +137,7 @@ impl Config {
             (None, Some(path)) => (path, "custom"),
             (None, None) => (home.join(".allskills"), "default"),
         };
-        let mut apps = built_in(&home);
+        let mut apps = known_apps(&home, settings.get("customApps"));
         // One invalid entry sets the whole list aside, as earlier versions did.
         let custom = settings.get("customApps").and_then(|value| custom_apps(&home, &apps, value).ok()).unwrap_or_default();
         apps.extend(custom);
@@ -152,7 +169,7 @@ impl Config {
 
     pub fn custom(&self) -> Vec<&App> { self.apps.iter().filter(|app| app.source == "custom").collect() }
 
-    pub fn check_custom(&self, value: &Value) -> Result<Vec<App>> { custom_apps(&self.home, &built_in(&self.home), value) }
+    pub fn check_custom(&self, value: &Value) -> Result<Vec<App>> { custom_apps(&self.home, &known_apps(&self.home, self.settings.get("customApps")), value) }
 
     /// Where a saved link lives now. Refuses one outside the app's own folders.
     pub fn saved_links(&self, app: &str, saved: &str, cache: &mut super::paths::Cache) -> Result<Vec<PathBuf>> {

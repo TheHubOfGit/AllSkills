@@ -78,8 +78,8 @@ impl<'a> Importer<'a> {
     /// Moves a skill into the hub and leaves links behind. The caller saves the manifest.
     fn import(&mut self, manifest: &mut Manifest, source: &Path) -> Result<(String, Transaction)> {
         let config = self.config;
-        if self.read_only.contains(source, &mut self.cache)? {
-            return Err("This skill is managed by Antigravity or one of its plugins. Copy it outside that installation before importing a separate version.".into());
+        if let Some(owner) = self.read_only.owner(source, &mut self.cache)? {
+            return Err(format!("This skill is managed by {owner} or one of its plugins. Copy it outside that installation before importing a separate version."));
         }
         let real = canonical(source, &mut self.cache)?;
         if real.starts_with(&self.real_hub) || self.real_hub.starts_with(&real) { return Err("Choose a skill outside the shared hub, not the hub or its parent directory.".into()) }

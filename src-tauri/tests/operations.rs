@@ -132,9 +132,9 @@ fn a_link_is_broken_without_the_main_copy_or_when_a_copy_is_taken() {
 }
 
 #[test]
-fn cursor_links_in_its_other_folder_are_managed() {
+fn links_in_cursors_built_in_folder_stay_managed() {
     let f = Fixture::new();
-    let link = f.root.join(".cursor/skills/planning");
+    let link = f.root.join(".cursor/skills-cursor/planning");
     f.add("planning", |entry| { entry.links.insert("cursor".into(), link.to_string_lossy().into_owned()); });
     symlink(f.hub.join("planning"), &link);
     let library = scan::library(&f).unwrap();
@@ -150,13 +150,47 @@ fn cursor_links_in_its_other_folder_are_managed() {
 }
 
 #[test]
-fn linking_again_leaves_nothing_in_cursors_other_folder() {
+fn linking_again_moves_a_link_out_of_cursors_built_in_folder() {
     let f = Fixture::new();
-    let link = f.root.join(".cursor/skills/planning");
+    let link = f.root.join(".cursor/skills-cursor/planning");
     f.add("planning", |entry| { entry.links.insert("cursor".into(), link.to_string_lossy().into_owned()); });
     symlink(f.hub.join("planning"), &link);
     f.link("planning", "cursor");
     assert!(f.linked("cursor", "planning") && !link.is_symlink());
+}
+
+#[test]
+fn cursors_own_skills_are_listed_but_never_changed() {
+    let f = Fixture::with_planning();
+    let built_in = f.root.join(".cursor/skills-cursor");
+    let own = f.skill_in(&built_in, "create-rule", "x");
+    let mine = f.skill_in(f.root.join(".cursor/skills"), "mine", "x");
+    // A link here doesn't make the skill it points to Cursor's.
+    let elsewhere = f.skill_in(f.root.join("elsewhere"), "shared", "x");
+    symlink(&elsewhere, built_in.join("shared"));
+    let mut found: Vec<(String, bool)> = f.outside().into_iter().map(|skill| (skill.name, skill.read_only.is_some())).collect();
+    found.sort();
+    assert_eq!(found, [("create-rule".into(), true), ("mine".into(), false), ("shared".into(), true)]);
+    fails(ops::import_skill(&f, own.to_str().unwrap()), "managed by Cursor");
+    assert_eq!(ops::import_all(&f, Some("cursor")).unwrap().0, ["mine"]);
+    assert!(is_real(&own) && f.linked("cursor", "mine") && mine.is_symlink());
+    ops::import_skill(&f, elsewhere.to_str().unwrap()).unwrap();
+}
+
+#[test]
+fn a_custom_app_keeps_cursors_folder() {
+    let mut f = Fixture::with_planning();
+    let folder = f.root.join(".cursor/skills");
+    let saved = serde_json::json!([{ "id": "mine", "label": "Mine", "path": folder }, { "id": "other", "label": "Other", "path": f.root.join("other") }]);
+    fails(f.check_custom(&saved).map(|_| ()), "already assigned");
+    write(f.root.join("settings.json"), &serde_json::json!({ "customApps": saved }).to_string());
+    f.reload();
+    assert_eq!(f.custom().len(), 2);
+    assert_eq!(f.dirs("cursor"), [f.root.join(".cursor/skills-cursor")]);
+    assert!(f.check_custom(&saved).is_ok());
+    f.link("planning", "mine");
+    f.link("planning", "cursor");
+    assert!(f.linked("mine", "planning") && f.linked("cursor", "planning"));
 }
 
 #[test]
