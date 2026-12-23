@@ -4,7 +4,7 @@ use super::paths::{base_name, canonical, is_link, managed, occupied, resolve, te
 use super::scan::{self, ReadOnly};
 use super::transaction::Transaction;
 use super::trash::{self, Kind, Record};
-use super::{at, Batch, Failure, Result};
+use super::{at, metadata, Batch, Failure, Result};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -153,6 +153,51 @@ pub fn import_all(config: &Config, only: Option<&str>) -> Result<(Vec<String>, V
     }
     if !imported.is_empty() { save_batch(config, &mut manifest, done)? }
     Ok((imported, failures))
+}
+
+/// Puts a skill in the hub, if it isn't there yet, and links it to every visible app.
+/// Takes the name of a skill in the hub or the path of one anywhere else. Apps that can't take the link are reported.
+pub fn share(config: &Config, source: &str) -> Result<(String, Batch)> {
+    let given = config.expand(source).ok_or("Choose a skill folder.")?;
+    let in_hub = config.hub.join(source);
+    let path = if validate_name(source, "Skill name").is_ok() && in_hub.exists() { in_hub } else { given };
+    let is_dir = path.is_dir();
+    if !path.exists() { return Err(format!("Source does not exist: {}", path.display())) }
+    let markdown = metadata::find_markdown(&path, is_dir).ok_or_else(|| format!("There is no SKILL.md in {}.", path.display()))?;
+    if metadata::read(&path, is_dir).description.is_empty() { return Err(format!("{} needs a description before apps can use it.", markdown.display())) }
+    let mut cache = Cache::new();
+    let (real, hub) = (canonical(&path, &mut cache)?, canonical(&config.hub, &mut cache)?);
+    let mut manifest = manifest::load(&config.hub)?;
+    let mut known = None;
+    for (name, entry) in &manifest.skills {
+        if canonical(&managed(&config.hub, &entry.path)?, &mut cache)? == real { known = Some(name.clone()) }
+    }
+    let name = match known {
+        Some(name) => name,
+        // Written straight into the hub, so only the record is missing.
+        None if real.parent() == Some(hub.as_path()) => {
+            let base = base_name(&real);
+            validate_name(&base, "File name")?;
+            let name = if is_dir { base.clone() } else { real.file_stem().unwrap_or_default().to_string_lossy().to_lowercase() };
+            validate_name(&name, "Skill name")?;
+            if manifest.skills.contains_key(&name) { return Err(format!("A skill named '{name}' already exists in the hub.")) }
+            manifest.skills.insert(name.clone(), Entry::new(&base, !is_dir));
+            manifest::save(&config.hub, &mut manifest)?;
+            name
+        }
+        None => import_skill(config, &text(&path))?,
+    };
+    let entry = manifest::load(&config.hub)?.skill(&name)?.clone();
+    let mut result = Batch { count: 0, failures: vec![] };
+    for app in config.visible() {
+        // A paused link was turned off on purpose.
+        if entry.paused(&app.id).is_some() { continue }
+        match link_skill(config, &name, &app.id, None) {
+            Ok(()) => result.count += 1,
+            Err(error) => result.failures.push(Failure { name: app.label.clone(), error }),
+        }
+    }
+    Ok((name, result))
 }
 
 /* Links */

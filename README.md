@@ -52,6 +52,7 @@ The previous version remains in `src/main` and `src/preload` for comparison. `np
 ## Managing skills
 
 - **Import** moves a file or folder into the hub and leaves a link at its original location. Conflicting names are rejected; rename the incoming item to keep both versions.
+- **Add from a terminal or an AI agent:** `allskills add <name or folder>` puts a skill in the hub and links it to every app you haven't hidden, and `allskills hub` prints the hub's location. On macOS the program is `/Applications/AllSkills.app/Contents/MacOS/allskills`. Paused links stay paused, and existing files are reported, never replaced.
 - **Link** connects a skill to an app. Existing files or unrelated links are preserved. Optional aliases are retained when a skill is renamed or paused.
 - **Pause** removes the app link and remembers its destination. **Resume** recreates it if that location is available. **Disconnect**, in skill details, forgets the app connection while keeping the source.
 - **Remove** removes managed active links and moves the skill to **Trash**. **Undo** or **Restore** brings it back with its tags and app links.

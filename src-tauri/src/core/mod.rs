@@ -1,4 +1,5 @@
 //! The skill library. Every change runs in a `transaction::Transaction`, so a failure puts files back.
+pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod content;

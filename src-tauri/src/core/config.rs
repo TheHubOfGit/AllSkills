@@ -190,6 +190,12 @@ impl Config {
 
     pub fn app(&self, id: &str) -> Option<&App> { self.apps.iter().find(|app| app.id == id) }
 
+    /// Apps that aren't hidden in Settings.
+    pub fn visible(&self) -> Vec<&App> {
+        let hidden: Vec<&str> = self.settings.get("hiddenAppIds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        self.apps.iter().filter(|app| !hidden.contains(&app.id.as_str())).collect()
+    }
+
     pub fn folders(&self) -> Vec<PathBuf> {
         let mut folders = vec![self.hub.clone()];
         for app in &self.apps {

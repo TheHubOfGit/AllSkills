@@ -428,3 +428,41 @@ fn an_entry_without_an_id_gets_one_before_it_is_needed() {
     trash::restore(&f, &items[0].id, None).unwrap();
     assert!(read(f.hub.join("planning/SKILL.md")).contains("Do the thing"));
 }
+
+#[test]
+fn sharing_puts_a_skill_in_the_hub_and_links_every_visible_app() {
+    let mut f = Fixture::new();
+    write(f.root.join("settings.json"), r#"{"hiddenAppIds":["openclaw"]}"#);
+    f.reload();
+    let everywhere = |f: &Fixture, name: &str| f.apps.iter().filter(|app| app.id != "openclaw").all(|app| f.linked(&app.id, name)) && f.unlinked("openclaw", name);
+    // Written straight into the hub, then shared by name.
+    f.skill_in(&f.hub, "drafted", "x");
+    let (name, shared) = ops::share(&f, "drafted").unwrap();
+    assert_eq!((name.as_str(), shared.count, shared.failures.len()), ("drafted", f.apps.len() - 1, 0));
+    assert!(everywhere(&f, "drafted") && is_real(f.hub.join("drafted")));
+    // Created in one app's folder.
+    let made = f.skill_in(&f.dirs("claude")[0], "made", "x");
+    ops::share(&f, made.to_str().unwrap()).unwrap();
+    assert!(everywhere(&f, "made") && is_real(f.hub.join("made")));
+    // Doing it again, by link or name, changes nothing. A paused link stays paused.
+    ops::pause_skill(&f, "made", "codex").unwrap();
+    assert_eq!(ops::share(&f, made.to_str().unwrap()).unwrap().1.count, f.apps.len() - 2);
+    assert!(f.unlinked("codex", "made") && healthy(&f));
+}
+
+#[test]
+fn sharing_reports_what_is_in_the_way_and_never_replaces_it() {
+    let f = Fixture::new();
+    let own = f.skill_in(&f.dirs("codex")[0], "drafted", "different");
+    f.skill_in(&f.hub, "drafted", "x");
+    let (_, shared) = ops::share(&f, "drafted").unwrap();
+    assert_eq!((shared.count, shared.failures.len(), shared.failures[0].name.as_str()), (f.apps.len() - 1, 1, "Codex"));
+    assert!(is_real(&own) && read(own.join("SKILL.md")).contains("different"));
+    let before = read(f.manifest_file());
+    fails(ops::share(&f, "missing"), "does not exist");
+    fs::create_dir_all(f.hub.join("empty")).unwrap();
+    fails(ops::share(&f, "empty"), "no SKILL.md");
+    write(f.hub.join("vague/SKILL.md"), "---\nname: vague\n---\n");
+    fails(ops::share(&f, "vague"), "needs a description");
+    assert_eq!(read(f.manifest_file()), before);
+}
