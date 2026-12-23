@@ -1,4 +1,3 @@
-#![cfg(unix)]
 mod common;
 use allskills::core::config::{Config, RootKind};
 use allskills::core::{operations as ops, settings, trash};

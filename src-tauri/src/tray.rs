@@ -91,6 +91,13 @@ fn choose(app: &AppHandle, id: &str) {
     }
 }
 
+/// macOS recolours a plain black shape to suit the menu bar.
+#[cfg(target_os = "macos")]
+fn tray_icon() -> TrayIconBuilder<Wry> { TrayIconBuilder::with_id(ID).icon_templated(tauri::include_image!("icons/tray.png")) }
+/// Other systems don't, and black disappears on a dark taskbar.
+#[cfg(not(target_os = "macos"))]
+fn tray_icon() -> TrayIconBuilder<Wry> { TrayIconBuilder::with_id(ID).icon(tauri::include_image!("../build/icon.iconset/icon_32x32.png")) }
+
 /// Call this from the main thread only during startup. It holds a lock while waiting for the main thread.
 pub fn refresh(app: &AppHandle) {
     let guard = commands::reading();
@@ -109,8 +116,7 @@ pub fn refresh(app: &AppHandle) {
     if tray.is_some() && *shown == items { return }
     let result = build(app, &items).and_then(|menu| match tray {
         Some(tray) => tray.set_menu(Some(menu)),
-        None => TrayIconBuilder::with_id(ID)
-            .icon_templated(tauri::include_image!("icons/tray.png"))
+        None => tray_icon()
             .tooltip("AllSkills")
             .menu(&menu)
             .on_menu_event(|app, event| choose(app, event.id().as_ref()))

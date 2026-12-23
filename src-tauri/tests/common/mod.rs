@@ -35,6 +35,18 @@ pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) {
     std::os::unix::fs::symlink(target, link).unwrap();
 }
 
+#[cfg(windows)]
+pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) {
+    fs::create_dir_all(link.as_ref().parent().unwrap()).unwrap();
+    if target.as_ref().is_file() { std::os::windows::fs::symlink_file(target, link).unwrap() } else { junction::create(target.as_ref(), link.as_ref()).unwrap() }
+}
+
+/// Removes a link itself, which Windows treats as a folder when it points to one.
+pub fn remove_link(link: impl AsRef<Path>) {
+    assert!(paths::is_link(link.as_ref()));
+    fs::remove_file(&link).or_else(|_| fs::remove_dir(&link)).unwrap();
+}
+
 pub fn error<T>(result: Result<T, String>) -> String {
     match result { Ok(_) => panic!("this should have failed"), Err(error) => error }
 }

@@ -1,4 +1,4 @@
-use super::paths::{is_link, occupied, points_to};
+use super::paths::{is_link, occupied, points_to, read_link};
 use super::{at, Result};
 use std::fs;
 use std::io::{Error, ErrorKind};
@@ -47,7 +47,7 @@ pub fn remove_all(path: &Path) -> Result<()> {
 /// Copies a file or folder with its permissions and dates. Links are copied as links.
 pub fn copy_all(source: &Path, destination: &Path) -> std::io::Result<()> {
     let item = source.symlink_metadata()?;
-    if item.file_type().is_symlink() { return make_link(&fs::read_link(source)?, destination, is_folder_link(source)) }
+    if item.file_type().is_symlink() { return make_link(&read_link(source)?, destination, is_folder_link(source)) }
     if item.is_dir() {
         fs::create_dir(destination)?;
         for child in fs::read_dir(source)? {
@@ -110,7 +110,7 @@ impl Transaction {
     }
 
     fn take_link(&mut self, link: &Path) -> Result<()> {
-        let (previous, directory) = (fs::read_link(link).map_err(at(link))?, is_folder_link(link));
+        let (previous, directory) = (read_link(link).map_err(at(link))?, is_folder_link(link));
         delete_link(link).map_err(at(link))?;
         let link = link.to_path_buf();
         self.on_rollback(move || make_link(&previous, &link, directory).map_err(at(&link)));

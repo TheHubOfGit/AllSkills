@@ -1,0 +1,134 @@
+name: Build
+
+# Tests and packages the app on every system. A version tag also drafts a release with the installers.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LINUX_PACKAGES: libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils file
+
+jobs:
+  interface:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run check
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      # The app embeds the interface, which these tests don't use.
+      - run: mkdir out-tauri
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --no-fail-fast
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows, args: --bundles nsis, files: src-tauri/target/release/bundle/nsis/*.exe }
+          - { os: ubuntu-22.04, name: linux, args: '--bundles deb,appimage', files: "src-tauri/target/release/bundle/deb/*.deb\nsrc-tauri/target/release/bundle/appimage/*.AppImage" }
+          - { os: macos-latest, name: macos, args: '--target universal-apple-darwin --bundles app,dmg', files: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES xvfb xdotool imagemagick dbus-x11 libfuse2
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: npm ci
+      - run: npm run dist:tauri -- ${{ matrix.args }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+      # Install the package the way a person would, and check that its window opens.
+      - run: scripts/smoke-library.sh
+        shell: bash
+      - name: Start the installed app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/*.exe
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $app = Start-Process "$env:LOCALAPPDATA\AllSkills\allskills.exe" -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+          $image.Save("$pwd\window-windows.png")
+          $app.Refresh()
+          if ($app.HasExited -or $app.MainWindowTitle -ne 'AllSkills') { throw "The window didn't open" }
+          Stop-Process $app
+      - name: Start the installed app (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./src-tauri/target/release/bundle/deb/*.deb
+          chmod +x src-tauri/target/release/bundle/appimage/*.AppImage
+          cat > start.sh <<'SCRIPT'
+          "$1" & app=$!
+          sleep 20
+          import -window root "window-linux-$2.png"
+          xdotool search --name '^AllSkills$' && kill -0 $app || { echo "The window didn't open"; exit 1; }
+          kill $app
+          SCRIPT
+          for start in "/usr/bin/allskills deb" "$(echo src-tauri/target/release/bundle/appimage/*.AppImage) appimage"; do
+            xvfb-run -s '-screen 0 1440x900x24' dbus-run-session -- bash start.sh $start
+          done
+      - if: always() && runner.os != 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: window-${{ matrix.name }}
+          path: window-*.png
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [interface, test, package]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: installer-*, merge-multiple: true, path: installers }
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          [ "v$(jq -r .version package.json)" = "$TAG" ] || { echo "$TAG doesn't match the version in package.json"; exit 1; }
+          case "$TAG" in *-*) beta=--prerelease ;; esac
+          find installers -type f -print0 | xargs -0 gh release create "$TAG" --draft --verify-tag $beta --title "AllSkills ${TAG#v}" --notes "Describe the changes before publishing."

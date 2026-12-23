@@ -1,4 +1,3 @@
-#![cfg(unix)]
 mod common;
 use allskills::core::manifest;
 use allskills::core::{operations as ops, paths::points_to, scan, trash};
@@ -99,7 +98,7 @@ fn installed_packages_are_found_but_never_changed() {
 fn a_missing_mirror_is_reported_and_repaired() {
     let f = Fixture::with_planning();
     f.link("planning", "gemini");
-    fs::remove_file(f.dirs("gemini")[1].join("planning")).unwrap();
+    remove_link(f.dirs("gemini")[1].join("planning"));
     assert!(!healthy(&f));
     assert_eq!(scan::check_links(&f, true).unwrap().fixed, 1);
     assert!(healthy(&f) && f.linked("gemini", "planning"));
@@ -110,7 +109,7 @@ fn dangling_links_are_repaired_everywhere() {
     let f = Fixture::with_planning();
     f.link("planning", "gemini");
     for folder in f.dirs("gemini") {
-        fs::remove_file(folder.join("planning")).unwrap();
+        remove_link(folder.join("planning"));
         symlink(f.hub.join("missing"), folder.join("planning"));
     }
     let library = scan::library(&f).unwrap();
@@ -124,7 +123,7 @@ fn dangling_links_are_repaired_everywhere() {
 fn repair_never_replaces_a_real_folder() {
     let f = Fixture::with_planning();
     f.link("planning", "claude");
-    fs::remove_file(f.at("claude", "planning")).unwrap();
+    remove_link(f.at("claude", "planning"));
     write(f.at("claude", "planning").join("mine.txt"), "keep");
     let result = scan::check_links(&f, true).unwrap();
     assert_eq!((result.fixed, result.failures.len()), (0, 1));
