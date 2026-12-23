@@ -22,6 +22,9 @@ pub struct App {
     pub source: &'static str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub discovery_roots: Vec<DiscoveryRoot>,
+    /// A folder the app also reads. Links saved there are managed, but new ones are never added to it.
+    #[serde(skip)]
+    pub also_reads: Option<PathBuf>,
 }
 
 /// Everything read from the environment and the settings file, taken once per request.
@@ -56,7 +59,7 @@ fn expand(home: &Path, value: &str) -> Option<PathBuf> {
 fn built_in(home: &Path) -> Vec<App> {
     let app = |id: &str, label: &str, folders: &[&str]| {
         let paths: Vec<PathBuf> = folders.iter().map(|folder| normalize(&home.join(folder))).collect();
-        App { id: id.into(), label: label.into(), primary: paths[0].clone(), paths, source: "built-in", discovery_roots: vec![] }
+        App { id: id.into(), label: label.into(), primary: paths[0].clone(), paths, source: "built-in", discovery_roots: vec![], also_reads: None }
     };
     // The stored identifier predates the Antigravity name; existing links depend on it.
     let mut antigravity = app("gemini", "Antigravity", &[".gemini/config/skills", ".gemini/antigravity/skills", ".gemini/skills"]);
@@ -66,9 +69,11 @@ fn built_in(home: &Path) -> Vec<App> {
         (".gemini/antigravity-cli/skills", RootKind::Cli),
         (".gemini/antigravity-cli/plugins", RootKind::Plugin),
     ].map(|(path, source)| DiscoveryRoot { path: normalize(&home.join(path)), source }).into();
+    let mut cursor = app("cursor", "Cursor", &[".cursor/skills-cursor"]);
+    cursor.also_reads = Some(normalize(&home.join(".cursor/skills")));
     vec![
         antigravity,
-        app("cursor", "Cursor", &[".cursor/skills-cursor"]),
+        cursor,
         app("claude", "Claude", &[".claude/skills"]),
         app("codex", "Codex", &[".codex/skills"]),
         app("copilot", "Copilot", &[".copilot/skills"]),
@@ -94,7 +99,7 @@ fn custom_apps(home: &Path, known: &[App], value: &Value) -> Result<Vec<App>> {
         if label.is_empty() { return Err(format!("Custom app '{id}' needs a display name.")) }
         let path = expand(home, field("path")).ok_or_else(|| format!("Custom app '{label}' needs a skill directory."))?;
         if !folders.insert(path.clone()) { return Err(format!("Skill directory '{}' is already assigned to another app.", path.display())) }
-        Ok(App { id, label: label.into(), primary: path.clone(), paths: vec![path], source: "custom", discovery_roots: vec![] })
+        Ok(App { id, label: label.into(), primary: path.clone(), paths: vec![path], source: "custom", discovery_roots: vec![], also_reads: None })
     }).collect()
 }
 
@@ -152,9 +157,18 @@ impl Config {
     /// Where a saved link lives now. Refuses one outside the app's own folders.
     pub fn saved_links(&self, app: &str, saved: &str, cache: &mut super::paths::Cache) -> Result<Vec<PathBuf>> {
         let saved = Path::new(saved);
+        let extra = self.app(app).and_then(|app| app.also_reads.as_deref()).map(resolve);
+        if extra.is_some() && extra == saved.parent().map(resolve) {
+            validate_name(&super::paths::base_name(saved), "Link name")?;
+            return Ok(vec![saved.to_path_buf()]);
+        }
         let links = self.link_paths(app, &super::paths::base_name(saved), cache)?;
-        let known = self.app(app).is_some_and(|app| app.paths.iter().any(|folder| Some(resolve(folder)) == saved.parent().map(resolve)));
-        if known { Ok(links) } else { Err(format!("The saved link for '{app}' is outside its configured skill directories.")) }
+        if self.owns(app, saved) { Ok(links) } else { Err(format!("The saved link for '{app}' is outside its configured skill directories.")) }
+    }
+
+    /// Whether a saved link sits in one of the folders where the app's links are made.
+    pub fn owns(&self, app: &str, saved: &Path) -> bool {
+        self.app(app).is_some_and(|app| app.paths.iter().any(|folder| Some(resolve(folder)) == saved.parent().map(resolve)))
     }
 
     pub fn app(&self, id: &str) -> Option<&App> { self.apps.iter().find(|app| app.id == id) }

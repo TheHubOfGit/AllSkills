@@ -168,8 +168,8 @@ pub fn link_skill(config: &Config, skill: &str, app: &str, alias: Option<&str>) 
     let name = alias.filter(|alias| !alias.is_empty()).map(String::from)
         .or_else(|| active.as_ref().or(entry.paused(app)).map(|saved| base_name(Path::new(saved)))).unwrap_or_else(|| base_name(&target));
     let links = config.link_paths(app, &name, &mut cache)?;
-    let renamed = active.filter(|saved| base_name(Path::new(saved)) != name);
-    let old = renamed.map_or(Ok(vec![]), |saved| config.saved_links(app, &saved, &mut cache))?;
+    let moved = active.filter(|saved| base_name(Path::new(saved)) != name || !config.owns(app, Path::new(saved)));
+    let old = moved.map_or(Ok(vec![]), |saved| config.saved_links(app, &saved, &mut cache))?;
     entry.turn_on(app, text(&links[0]));
     Transaction::run(|transaction| {
         for link in &old { transaction.remove_link(link, &target)? }

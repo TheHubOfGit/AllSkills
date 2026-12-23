@@ -158,9 +158,9 @@ export function useSkills() {
     return { count: result.count ?? 0, failures: result.failures ?? [] }
   }, [mutate])
   const syncAll = useCallback(async () => {
-    if (!isDesktop) { await refresh(); return { healthy: previewSkills.healthy, broken: previewSkills.broken, missing: 0 } }
+    if (!isDesktop) { await refresh(); return { healthy: previewSkills.healthy, broken: previewSkills.broken, missing: 0, incomplete: 0 } }
     const result = await mutate(() => window.skillManager.syncSkills(false))
-    return { healthy: result.healthy ?? 0, broken: result.broken ?? 0, missing: result.missing ?? 0 }
+    return { healthy: result.healthy ?? 0, broken: result.broken ?? 0, missing: result.missing ?? 0, incomplete: result.incomplete ?? 0 }
   }, [mutate, refresh])
   const repairAll = useCallback(async () => {
     const result = await mutate(() => window.skillManager.syncSkills(true))

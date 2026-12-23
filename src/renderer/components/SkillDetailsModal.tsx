@@ -125,7 +125,7 @@ function Details({ skill, appLabels, allTags, busy, changeLibrary, onClose, onRe
                   <li key={app}>
                     <AppIcon appId={app} label={label} size={18} />
                     <div><strong>{label}</strong>{link?.path && <code>{link.path}</code>}</div>
-                    <span className="skill-status" data-state={state}>{state === 'paused' ? 'Paused' : state === 'healthy' ? 'Healthy' : 'Broken link'}</span>
+                    <span className="skill-status" data-state={state}>{state === 'paused' ? 'Paused' : state === 'broken' ? 'Broken link' : link?.incomplete ? 'Works, extra copy missing' : 'Healthy'}</span>
                     <button type="button" className="secondary-button" disabled={busy} onClick={() => onUnlink(skill.name, app)}>Disconnect</button>
                   </li>
                 )

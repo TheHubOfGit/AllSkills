@@ -1,6 +1,8 @@
 export interface SkillLink {
   path: string
   healthy: boolean
+  /** The app can use the skill, but an extra copy of the link is missing. */
+  incomplete?: boolean
 }
 
 export interface SkillIssue { severity: 'error' | 'warning' | 'suggestion'; code: string; message: string }

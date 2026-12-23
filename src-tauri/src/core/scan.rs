@@ -1,7 +1,7 @@
 use super::config::{App, Config, RootKind};
 use super::manifest::{self, Manifest};
 use super::metadata::{self, Issue};
-use super::paths::{points_to, base_name, canonical, is_link, link_location, managed, points_to_with_real, Cache};
+use super::paths::{base_name, canonical, is_link, link_location, managed, occupied, points_to_with_real, Cache};
 use super::transaction::Transaction;
 use super::{Failure, Result};
 use indexmap::IndexMap;
@@ -15,7 +15,17 @@ use std::path::{Path, PathBuf};
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 #[derive(Serialize)]
-pub struct Link { pub path: String, pub healthy: bool }
+pub struct Link {
+    pub path: String,
+    pub healthy: bool,
+    /// The app can use the skill, but one of its other folders has no copy of the link.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
+}
+
+/// `Absent` is a missing extra copy of a link that works where the app looks first.
+#[derive(Clone, Copy, PartialEq)]
+enum CopyState { Works, Absent, Broken }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -186,18 +196,36 @@ impl Scanner<'_> {
         Ok(found)
     }
 
-    /// The saved link and its copies in the app's other folders.
+    /// The saved link and its copies in the app's other folders. A link saved outside those folders stands alone.
     fn links(&mut self, app: &str, saved: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
         let mut result = vec![(saved.to_path_buf(), link_location(saved, &mut self.cache)?)];
         let config = self.config;
         if let Some(app) = config.app(app) {
             let name = saved.file_name().unwrap_or_default();
-            for (folder, real) in self.app_folders(app)? {
+            let folders = self.app_folders(app)?;
+            if !folders.iter().any(|(_, real)| real.join(name) == result[0].1) { return Ok(result) }
+            for (folder, real) in folders {
                 let location = real.join(name);
                 if !result.iter().any(|(_, known)| *known == location) { result.push((folder.join(name), location)) }
             }
         }
         Ok(result)
+    }
+
+    /// How each copy of a link is doing.
+    fn copies(&mut self, app: &str, saved: &Path, target: &Path, target_real: Option<&Path>, source_missing: bool) -> Result<Vec<(PathBuf, PathBuf, CopyState)>> {
+        let links = self.links(app, saved)?;
+        // The app's main folder when it has several, otherwise the saved link itself.
+        let main = match self.config.app(app) {
+            Some(app) if links.len() > 1 => self.app_folders(app)?[0].1.join(saved.file_name().unwrap_or_default()),
+            _ => links[0].1.clone(),
+        };
+        let works = |link: &Path| !source_missing && points_to_with_real(link, target, target_real);
+        let usable = links.iter().any(|(link, location)| *location == main && works(link));
+        Ok(links.into_iter().map(|(link, location)| {
+            let state = if works(&link) { CopyState::Works } else if usable && !occupied(&link) { CopyState::Absent } else { CopyState::Broken };
+            (link, location, state)
+        }).collect())
     }
 
     fn skills(&mut self, manifest: Manifest) -> Result<Vec<Skill>> {
@@ -208,12 +236,13 @@ impl Scanner<'_> {
             let target_real = (!source_missing).then(|| self.cache.get(&target).cloned()).flatten();
             let mut links = IndexMap::new();
             for (app, saved) in entry.links {
-                let mut healthy = !source_missing;
-                for (link, location) in self.links(&app, Path::new(&saved))? {
+                let (mut healthy, mut incomplete) = (true, false);
+                for (_, location, state) in self.copies(&app, Path::new(&saved), &target, target_real.as_deref(), source_missing)? {
                     self.tracked.insert(location);
-                    healthy = healthy && points_to_with_real(&link, &target, target_real.as_deref());
+                    healthy = healthy && state != CopyState::Broken;
+                    incomplete = incomplete || state == CopyState::Absent;
                 }
-                links.insert(app, Link { path: saved, healthy });
+                links.insert(app, Link { path: saved, healthy, incomplete: healthy && incomplete });
             }
             let is_directory = entry.kind == "directory";
             let metadata = if !source_missing { metadata::read(&target, is_directory) } else { Default::default() };
@@ -287,13 +316,8 @@ pub fn health_counts(config: &Config, manifest: &Manifest) -> Result<(usize, usi
         if source_missing { missing += 1 }
         let target_real = (!source_missing).then(|| dunce::canonicalize(&target).ok()).flatten();
         for (app, saved) in &entry.links {
-            let mut healthy = !source_missing;
-            if healthy {
-                for (link, _) in scanner.links(app, Path::new(saved))? {
-                    if !points_to_with_real(&link, &target, target_real.as_deref()) { healthy = false; break }
-                }
-            }
-            if !healthy { broken += 1 }
+            let copies = scanner.copies(app, Path::new(saved), &target, target_real.as_deref(), source_missing)?;
+            if copies.iter().any(|(_, _, state)| *state == CopyState::Broken) { broken += 1 }
         }
     }
     Ok((broken, missing))
@@ -309,33 +333,39 @@ pub fn outside(config: &Config, manifest: &Manifest) -> Result<Vec<Outside>> {
 }
 
 /// Totals for Check links. Counts every copy of a link, so an app with several folders counts once for each.
+/// `incomplete` is how many extra copies are missing from links that otherwise work.
 #[derive(Debug, PartialEq, Serialize)]
-pub struct LinkCheck { pub healthy: usize, pub broken: usize, pub missing: usize, pub remaining: usize, pub orphans: usize, pub fixed: usize, pub failures: Vec<Failure> }
+pub struct LinkCheck { pub healthy: usize, pub broken: usize, pub incomplete: usize, pub missing: usize, pub remaining: usize, pub orphans: usize, pub fixed: usize, pub failures: Vec<Failure> }
 
-/// Repairing recreates missing links and redirects wrong ones. It never replaces a real file or folder.
+/// Repairing recreates missing links, including extra copies, and redirects wrong ones. It never replaces a real file or folder.
 pub fn check_links(config: &Config, repair: bool) -> Result<LinkCheck> {
     let mut scanner = Scanner { config, cache: Cache::new(), folders: HashMap::new(), tracked: HashSet::new() };
-    let mut result = LinkCheck { healthy: 0, broken: 0, missing: 0, remaining: 0, orphans: 0, fixed: 0, failures: vec![] };
+    let mut result = LinkCheck { healthy: 0, broken: 0, incomplete: 0, missing: 0, remaining: 0, orphans: 0, fixed: 0, failures: vec![] };
     for (name, entry) in &manifest::load(&config.hub)?.skills {
         let target = managed(&config.hub, &entry.path)?;
         let exists = target.exists();
         if !exists { result.missing += 1 }
         for (app, saved) in &entry.links {
-            for (link, location) in scanner.links(app, Path::new(saved))? {
+            for (link, location, state) in scanner.copies(app, Path::new(saved), &target, None, !exists)? {
                 scanner.tracked.insert(location);
-                if exists && points_to(&link, &target) { result.healthy += 1; continue }
-                result.broken += 1;
+                match state {
+                    CopyState::Works => { result.healthy += 1; continue }
+                    CopyState::Absent => result.incomplete += 1,
+                    CopyState::Broken => { result.broken += 1; result.remaining += 1 }
+                }
                 if !repair || !exists { continue }
                 let fixed = config.saved_links(app, saved, &mut scanner.cache)
                     .and_then(|_| Transaction::run(|transaction| transaction.link(&target, &link, true)));
                 match fixed {
-                    Ok(()) => result.fixed += 1,
+                    Ok(()) => {
+                        result.fixed += 1;
+                        if state == CopyState::Absent { result.incomplete -= 1 } else { result.remaining -= 1 }
+                    }
                     Err(error) => result.failures.push(Failure { name: format!("{name} → {app} ({})", link.display()), error }),
                 }
             }
         }
     }
-    result.remaining = result.broken - result.fixed;
     result.orphans = scanner.outside()?.len();
     Ok(result)
 }

@@ -100,9 +100,63 @@ fn a_missing_mirror_is_reported_and_repaired() {
     let f = Fixture::with_planning();
     f.link("planning", "gemini");
     remove_link(f.dirs("gemini")[1].join("planning"));
-    assert!(!healthy(&f));
+    let library = scan::library(&f).unwrap();
+    let link = &library.skills[0].links["gemini"];
+    assert!(link.healthy && link.incomplete);
+    assert_eq!((library.broken, scan::health_counts(&f, &f.manifest()).unwrap()), (0, (0, 0)));
+    let check = scan::check_links(&f, false).unwrap();
+    assert_eq!((check.healthy, check.broken, check.incomplete, check.remaining), (2, 0, 1, 0));
+    let repair = scan::check_links(&f, true).unwrap();
+    assert_eq!((repair.fixed, repair.incomplete, repair.remaining), (1, 0, 0));
+    assert!(f.linked("gemini", "planning") && !scan::library(&f).unwrap().skills[0].links["gemini"].incomplete);
+}
+
+#[test]
+fn a_link_is_broken_without_the_main_copy_or_when_a_copy_is_taken() {
+    let f = Fixture::with_planning();
+    f.link("planning", "gemini");
+    let broken = || {
+        let library = scan::library(&f).unwrap();
+        assert_eq!(library.broken, scan::health_counts(&f, &f.manifest()).unwrap().0);
+        assert_eq!(library.broken == 0, healthy(&f));
+        library.broken
+    };
+    let dirs = f.dirs("gemini");
+    remove_link(dirs[0].join("planning"));
+    assert_eq!(broken(), 1);
     assert_eq!(scan::check_links(&f, true).unwrap().fixed, 1);
-    assert!(healthy(&f) && f.linked("gemini", "planning"));
+    assert_eq!(broken(), 0);
+    remove_link(dirs[2].join("planning"));
+    f.skill_in(&dirs[2], "planning", "different");
+    assert_eq!(broken(), 1);
+}
+
+#[test]
+fn cursor_links_in_its_other_folder_are_managed() {
+    let f = Fixture::new();
+    let link = f.root.join(".cursor/skills/planning");
+    f.add("planning", |entry| { entry.links.insert("cursor".into(), link.to_string_lossy().into_owned()); });
+    symlink(f.hub.join("planning"), &link);
+    let library = scan::library(&f).unwrap();
+    assert!(library.skills[0].links["cursor"].healthy && !library.skills[0].links["cursor"].incomplete);
+    assert_eq!(scan::check_links(&f, true).unwrap().fixed, 0);
+    assert!(f.unlinked("cursor", "planning"));
+    remove_link(&link);
+    assert_eq!(scan::check_links(&f, true).unwrap().fixed, 1);
+    ops::pause_skill(&f, "planning", "cursor").unwrap();
+    assert!(!link.is_symlink());
+    ops::resume_skill(&f, "planning", "cursor").unwrap();
+    assert!(f.linked("cursor", "planning") && !link.is_symlink());
+}
+
+#[test]
+fn linking_again_leaves_nothing_in_cursors_other_folder() {
+    let f = Fixture::new();
+    let link = f.root.join(".cursor/skills/planning");
+    f.add("planning", |entry| { entry.links.insert("cursor".into(), link.to_string_lossy().into_owned()); });
+    symlink(f.hub.join("planning"), &link);
+    f.link("planning", "cursor");
+    assert!(f.linked("cursor", "planning") && !link.is_symlink());
 }
 
 #[test]

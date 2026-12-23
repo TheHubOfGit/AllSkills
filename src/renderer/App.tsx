@@ -233,6 +233,7 @@ export default function App() {
     try {
       const result = await syncAll()
       if (result.broken || result.missing) toast.warning(`Checked links: ${result.broken} broken, ${result.missing} missing sources`)
+      else if (result.incomplete) toast.info(`All links work. ${result.incomplete} extra ${result.incomplete === 1 ? 'copy is' : 'copies are'} missing; Repair broken links adds ${result.incomplete === 1 ? 'it' : 'them'}.`)
       else toast.success(`All ${result.healthy} checked links are healthy`)
     } catch (e: any) {
       toast.error(e.message || 'Sync failed')
@@ -246,7 +247,7 @@ export default function App() {
 
     if (
       !await confirmAction(
-        'Recreate broken links where the app can determine the correct target?'
+        'Recreate broken links and missing extra copies where the app can determine the correct target?'
       )
     ) {
       return
