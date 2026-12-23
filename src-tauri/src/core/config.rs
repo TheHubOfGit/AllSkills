@@ -1,4 +1,4 @@
-use super::paths::{resolve, text, validate_name};
+use super::paths::{normalize, resolve, text, validate_name};
 use super::{at, Result};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -55,7 +55,7 @@ fn expand(home: &Path, value: &str) -> Option<PathBuf> {
 
 fn built_in(home: &Path) -> Vec<App> {
     let app = |id: &str, label: &str, folders: &[&str]| {
-        let paths: Vec<PathBuf> = folders.iter().map(|folder| home.join(folder)).collect();
+        let paths: Vec<PathBuf> = folders.iter().map(|folder| normalize(&home.join(folder))).collect();
         App { id: id.into(), label: label.into(), primary: paths[0].clone(), paths, source: "built-in", discovery_roots: vec![] }
     };
     // The stored identifier predates the Antigravity name; existing links depend on it.
@@ -65,7 +65,7 @@ fn built_in(home: &Path) -> Vec<App> {
         (".gemini/antigravity/builtin/skills", RootKind::BuiltIn),
         (".gemini/antigravity-cli/skills", RootKind::Cli),
         (".gemini/antigravity-cli/plugins", RootKind::Plugin),
-    ].map(|(path, source)| DiscoveryRoot { path: home.join(path), source }).into();
+    ].map(|(path, source)| DiscoveryRoot { path: normalize(&home.join(path)), source }).into();
     vec![
         antigravity,
         app("cursor", "Cursor", &[".cursor/skills-cursor"]),
@@ -141,7 +141,7 @@ impl Config {
     pub fn default_hub(&self) -> PathBuf { self.home.join(".allskills") }
 
     /// The shared folder several apps read directly, which other installers also use.
-    pub fn legacy_hub(&self) -> PathBuf { self.home.join(".agents/skills") }
+    pub fn legacy_hub(&self) -> PathBuf { normalize(&self.home.join(".agents/skills")) }
 
     pub fn expand(&self, value: &str) -> Option<PathBuf> { expand(&self.home, value) }
 

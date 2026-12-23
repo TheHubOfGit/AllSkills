@@ -1,4 +1,3 @@
-#![cfg(unix)]
 mod common;
 use allskills::core::library::{self, Change, Plan, ProfileInput};
 use allskills::core::trash::{self, Kind, Restored};
@@ -102,6 +101,7 @@ fn folder_hashes_match_git() {
     let f = Fixture::new();
     let folder = f.root.join("repo");
     for (name, text) in [("a.txt", "a"), ("a/b.txt", "b"), ("a-b/c.txt", "c"), ("run.sh", "#!/bin/sh"), ("é.md", "é")] { write(folder.join(name), text) }
+    #[cfg(unix)]
     fs::set_permissions(folder.join("run.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let git = |args: &[&str]| {
         let output = Command::new("git").args(["-c", "core.autocrlf=false"]).args(args).current_dir(&folder).output().unwrap();
@@ -244,7 +244,7 @@ fn a_real_folder_in_place_of_a_link_can_be_combined() {
     let f = Fixture::new();
     f.add("dup", |_| {});
     f.link("dup", "claude");
-    fs::remove_file(f.at("claude", "dup")).unwrap();
+    remove_link(f.at("claude", "dup"));
     f.skill_in(&f.dirs("claude")[0], "dup", "Reinstalled.");
     let groups = duplicates::find(&f).unwrap();
     assert_eq!((groups[0].identical, groups[0].redundant), (false, 1));

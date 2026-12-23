@@ -57,12 +57,15 @@ pub fn occupied(path: &Path) -> bool { path.symlink_metadata().is_ok() }
 
 pub fn is_link(path: &Path) -> bool { path.symlink_metadata().is_ok_and(|item| item.file_type().is_symlink()) }
 
+/// Windows reports a folder link's target in a longer form (`\\?\C:\…`) that never equals an ordinary path.
+pub fn read_link(link: &Path) -> std::io::Result<PathBuf> { std::fs::read_link(link).map(|target| dunce::simplified(&target).to_path_buf()) }
+
 pub fn points_to(link: &Path, target: &Path) -> bool {
     points_to_with_real(link, target, None)
 }
 
 pub fn points_to_with_real(link: &Path, target: &Path, target_real: Option<&Path>) -> bool {
-    let Ok(raw) = std::fs::read_link(link) else { return false };
+    let Ok(raw) = read_link(link) else { return false };
     let target = resolve(target);
     if resolve(&link.parent().unwrap_or(link).join(raw)) == target { return true }
     let Ok(link_real) = dunce::canonicalize(link) else { return false };

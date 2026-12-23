@@ -52,6 +52,7 @@ export function SettingsModal({
   onBrowseDirectory,
   onOpenHubSetup
 }: SettingsModalProps) {
+  const onMac = document.documentElement.dataset.platform === 'darwin'
   const [draft, setDraft] = useState(settings)
   const [section, setSection] = useState<SettingsSection>('apps')
   const [saving, setSaving] = useState(false)
@@ -393,15 +394,17 @@ export function SettingsModal({
                 />
                 <BehaviorToggle
                   icon={PanelTop}
-                  title="Show in the menu bar"
-                  description="Closing the window keeps AllSkills here and out of the Dock. Switch profiles and pause skills without opening it."
+                  title={onMac ? 'Show in the menu bar' : 'Show in the system tray'}
+                  description={onMac
+                    ? 'Closing the window keeps AllSkills here and out of the Dock. Switch profiles and pause skills without opening it.'
+                    : 'Switch profiles and pause skills from its menu while AllSkills is running.'}
                   enabled={draft.showMenuBar}
                   onChange={(showMenuBar) => setDraft((current) => ({ ...current, showMenuBar }))}
                 />
                 <BehaviorToggle
                   icon={Power}
                   title="Open at login"
-                  description="Start AllSkills when you sign in. Works in the installed app on macOS and Windows."
+                  description="Start AllSkills when you sign in. Works in the installed app."
                   enabled={draft.launchAtLogin}
                   onChange={(launchAtLogin) => setDraft((current) => ({ ...current, launchAtLogin }))}
                 />

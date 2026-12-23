@@ -1,4 +1,3 @@
-#![cfg(unix)]
 mod common;
 use allskills::core::github::{self, Source};
 use allskills::core::trash::{self, Kind};
