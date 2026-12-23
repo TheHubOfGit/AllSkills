@@ -1,5 +1,6 @@
 import { Copy, FolderOpen, Link2, Pencil, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { confirm } from '../lib/confirm'
 import { toast } from 'sonner'
 import type { SkillFiles, SkillInfo } from '../lib/types'
 import { formatTokens, message, plural, readLibrary, tokens, type LibraryCall } from '../lib/library'
@@ -37,9 +38,9 @@ function Details({ skill, appLabels, allTags, busy, changeLibrary, onClose, onRe
   }, [skill.name])
   useEffect(() => { if (tab !== 'overview' && !content && !error) void load() }, [tab, content, error, load])
 
-  const discard = () => !dirty || window.confirm('Discard your unsaved changes to this skill?')
-  const close = () => { if (discard()) onClose() }
-  const openFile = (path: string) => { if (discard()) { setDraft(null); setFile(path); setTab('files') } }
+  const discard = async () => !dirty || confirm('Discard your unsaved changes to this skill?')
+  const close = async () => { if (await discard()) onClose() }
+  const openFile = async (path: string) => { if (await discard()) { setDraft(null); setFile(path); setTab('files') } }
 
   async function save() {
     if (!draft) return
@@ -83,7 +84,7 @@ function Details({ skill, appLabels, allTags, busy, changeLibrary, onClose, onRe
         <div className="stat-filters details-tabs" role="group" aria-label="Skill details">
           {(['overview', 'instructions', 'files'] as const).map((id) => (
             <button key={id} type="button" className="stat-filter capitalize" aria-pressed={tab === id} disabled={id !== 'overview' && skill.sourceMissing}
-              onClick={() => { if (id === tab || !discard()) return; setDraft(null); setError(null); setTab(id) }}>{id}</button>
+              onClick={async () => { if (id === tab || !await discard()) return; setDraft(null); setError(null); setTab(id) }}>{id}</button>
           ))}
         </div>
 
@@ -143,7 +144,7 @@ function Details({ skill, appLabels, allTags, busy, changeLibrary, onClose, onRe
             <textarea className="form-control code-editor" aria-label="SKILL.md" spellCheck={false} value={draft.text} disabled={busy}
               onChange={(event) => setDraft({ ...draft, text: event.target.value })} />
             <div className="modal-footer">
-              <button type="button" className="secondary-button" disabled={busy} onClick={() => { if (discard()) { setDraft(null); setError(null); void load() } }}>Cancel</button>
+              <button type="button" className="secondary-button" disabled={busy} onClick={async () => { if (await discard()) { setDraft(null); setError(null); void load() } }}>Cancel</button>
               <button type="button" className="primary-button" disabled={busy || !dirty} onClick={save}>{busy ? 'Saving…' : 'Save changes'}</button>
             </div>
           </> : <>

@@ -1,0 +1,48 @@
+[package]
+name = "allskills"
+version = "1.3.0"
+description = "Unified AI skill hub across multiple platforms"
+edition = "2021"
+rust-version = "1.94"
+publish = false
+
+[lib]
+name = "allskills"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+dunce = "1"
+indexmap = { version = "2", features = ["serde"] }
+notify = "8"
+percent-encoding = "2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
+sha2 = "0.10"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+unicode-normalization = "0.1"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+uuid = { version = "1", features = ["v4"] }
+yaml-rust2 = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSString", "NSURL"] }
+
+[target.'cfg(windows)'.dependencies]
+junction = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

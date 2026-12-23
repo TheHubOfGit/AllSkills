@@ -1,25 +1,37 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="build/icon.png"><source media="(prefers-color-scheme: light)" srcset="build/icon-light.png"><img src="build/icon.png" width="44" height="44" align="absmiddle" alt="AllSkills icon" /></picture> AllSkills
 
-A local Electron application for sharing a central skill library across AI apps. Skill sources live in a hub (by default `~/.allskills`); app skill directories contain links to those sources.
+A local desktop application for sharing a central skill library across AI apps. Skill sources live in a hub (by default `~/.allskills`); app skill directories contain links to those sources.
+
+From version 1.3.0, AllSkills is written in Rust with [Tauri](https://tauri.app) and shows its interface in the system's own web view. It uses the same hub, manifest and settings file as the earlier Electron versions, so you can move in either direction.
+
+## Download
+
+Get the latest version from [Releases](https://github.com/TheHubOfGit/AllSkills/releases/latest). The macOS build runs on Apple silicon and Intel Macs with macOS 12 or later.
+
+AllSkills is not notarized by Apple, so macOS blocks it the first time. Drag it to **Applications**, try to open it once, then choose **Open Anyway** in **System Settings → Privacy & Security**.
+
+The last Electron version is [1.2.2](https://github.com/TheHubOfGit/AllSkills/releases/tag/v1.2.2), for Apple silicon only. Both versions install as AllSkills, so quit one before replacing it with the other.
 
 ## Development
 
-Use Node.js 22.16+ (or a supported newer release) and npm.
+Use Node.js 22.16+ (or a supported newer release), npm and Rust 1.94+, with [Tauri's system requirements](https://tauri.app/start/prerequisites/).
 
 ```sh
 npm ci
-npm run dev
+npm run dist:tauri     # Build the app and its installer for this system, in src-tauri/target/release/bundle
+npm run dist:tauri:mac # Build one macOS app for Apple silicon and Intel
+npm run test:rust      # Library, settings and GitHub tests, in temporary folders
+npm run check          # TypeScript, interface and Electron regression tests, production build verification
+npm run dev:web        # Browser preview of the interface with sample data
 ```
 
-`npm run dev:web` starts a browser preview with sample data. File operations are read-only in that preview. UI preferences use browser storage and do not change desktop settings.
+The interface is in `src/renderer`, the library in `src-tauri/src/core`, and the window, menu bar item and dialogs beside it in `src-tauri/src`. File operations are read-only in the browser preview, and its preferences use browser storage. Only the macOS build has been run; the Windows code compiles but is untested, and Linux has not been built yet.
 
-```sh
-npm run check          # TypeScript, regression tests, production build verification
-npm run smoke:desktop  # Start the built app with temporary settings and skill folders
-npm run dist:mac       # Also available: dist:win and dist:linux
-```
+The universal build needs both Rust targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. macOS builds are ad-hoc signed.
 
-The Electron configuration must be named `electron.vite.config.ts`. The build verifier checks that production security policy injection and relative renderer assets are present. The desktop smoke test requires a graphical session and runs after a build; it exits automatically and removes its temporary data.
+### Electron version
+
+The previous version remains in `src/main` and `src/preload` for comparison. `npm run dev` starts it, `npm run smoke:desktop` tests it with temporary folders after a build, and `npm run dist:mac`, `dist:win` and `dist:linux` package it. Its configuration must be named `electron.vite.config.ts`.
 
 ## Managing skills
 
@@ -80,6 +92,6 @@ To repair a damaged manifest, quit AllSkills, preserve the damaged file separate
 
 Hub moves require an empty destination separate from app skill directories. Move the hub and change custom app directories in separate saves. Detected operation failures roll back preceding filesystem changes; this does not provide recovery from power loss, process termination, or concurrent changes by another application.
 
-`SKM_HUB` selects an alternate hub for the desktop process. The isolated smoke test also redirects its app catalog and Electron settings; setting `SKM_HUB` alone does not isolate app directories.
+`SKM_HUB` selects an alternate hub for the desktop process. It does not isolate app directories: on macOS and Linux, set `HOME` to an empty folder to try AllSkills without touching your own skills.
 
 See [REVIEW.md](REVIEW.md) for the implemented review findings, validation and remaining improvements.

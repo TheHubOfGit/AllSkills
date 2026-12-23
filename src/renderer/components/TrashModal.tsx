@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { confirm } from '../lib/confirm'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { TrashItem } from '../lib/types'
@@ -28,7 +29,7 @@ export function TrashModal({ appLabels, busy, changeLibrary, onClose }: {
     catch (reason) { setError(message(reason)) }
   }
   async function remove(targets: TrashItem[], label: string) {
-    if (!window.confirm(`Permanently delete ${label}? This can't be undone.`)) return
+    if (!await confirm(`Permanently delete ${label}? This can't be undone.`)) return
     try { const count = await changeLibrary('deleteTrash', targets.map((item) => item.id)); toast.success(`Deleted ${plural(count, 'item')}`) }
     catch (reason) { setError(message(reason)) }
     await load()

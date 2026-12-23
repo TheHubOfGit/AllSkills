@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { confirm } from '../lib/confirm'
 import { toast } from 'sonner'
 import type { ProfilePlan, ProfileSummary, SkillInfo } from '../lib/types'
 import { ALWAYS_ON, message, plural, readLibrary, type LibraryCall } from '../lib/library'
@@ -33,7 +34,7 @@ export function ProfileEditModal({ profile, apps, skills, tags, appLabels, busy,
     } catch (reason) { setError(message(reason)) }
   }
   async function remove() {
-    if (!profile || !window.confirm(`Delete the '${profile.name}' profile? Your skills and links stay as they are.`)) return
+    if (!profile || !await confirm(`Delete the '${profile.name}' profile? Your skills and links stay as they are.`)) return
     try { await changeLibrary('deleteProfile', profile.id); toast.success('Profile deleted'); onClose() } catch (reason) { setError(message(reason)) }
   }
 

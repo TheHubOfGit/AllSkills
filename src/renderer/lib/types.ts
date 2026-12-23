@@ -208,6 +208,8 @@ declare global {
       chooseHubDirectory: () => Promise<IpcResult & { path?: string | null }>
       chooseSkillPath: () => Promise<IpcResult & { path?: string | null }>
       revealPath: (path: string) => Promise<IpcResult>
+      /** Only where the web view can't ask by itself. */
+      confirm?: (message: string) => Promise<boolean>
       getHubSetupStatus: () => Promise<IpcResult<HubSetupStatus>>
       runHubSetup: (migrateLegacy: boolean) => Promise<IpcResult<HubSetupResult>>
       dismissHubSetupPrompt: () => Promise<IpcResult<HubSetupStatus>>
