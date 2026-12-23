@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { confirm } from '../lib/confirm'
 import { toast } from 'sonner'
 import type { DuplicateCopy, DuplicateGroup, FileChange } from '../lib/types'
 import { message, plural, readLibrary, type LibraryCall } from '../lib/library'
@@ -33,7 +34,7 @@ export function DuplicatesModal({ appLabels, busy, changeLibrary, onClose }: {
   async function combineAll() {
     const count = identical.reduce((total, group) => total + group.redundant, 0)
     const warning = managedElsewhere ? ` ${plural(managedElsewhere, 'of them is', 'of them are')} also tracked by the skills command-line tool, which may replace the links if you run it again.` : ''
-    if (!window.confirm(`Keep one copy of ${plural(identical.length, 'skill')} in the hub and replace ${plural(count, 'other copy', 'other copies')} with links? Every app keeps the skills it has now, and replaced copies go to Trash.${warning}`)) return
+    if (!await confirm(`Keep one copy of ${plural(identical.length, 'skill')} in the hub and replace ${plural(count, 'other copy', 'other copies')} with links? Every app keeps the skills it has now, and replaced copies go to Trash.${warning}`)) return
     try {
       const result = await changeLibrary('mergeIdentical', identical.map((group) => group.name))
       if (result.failures.length) toast.warning(`Combined ${plural(result.count, 'skill')}. ${result.failures.length} could not be combined.`, { description: result.failures.map((item) => `${item.name}: ${item.error}`).join('\n'), duration: 15000 })
@@ -43,7 +44,7 @@ export function DuplicatesModal({ appLabels, busy, changeLibrary, onClose }: {
   }
 
   async function keep(group: DuplicateGroup, copy: DuplicateCopy) {
-    if (!window.confirm(`Keep the ${place(copy)} version of '${group.name}' and use it in every app that has this skill? The other versions go to Trash.`)) return
+    if (!await confirm(`Keep the ${place(copy)} version of '${group.name}' and use it in every app that has this skill? The other versions go to Trash.`)) return
     try { await changeLibrary('mergeDuplicates', group.name, copy.path, true); toast.success(`Combined '${group.name}'`); setReview(null); setError(null) }
     catch (reason) { setError(message(reason)); return }
     await scan()

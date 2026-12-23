@@ -23,6 +23,7 @@ import { TagModal } from './components/TagModal'
 import { CostModal } from './components/CostModal'
 import { InstallModal, UpdatesModal } from './components/GitHubModal'
 import { tagLabel } from './components/TagEditor'
+import { confirm } from './lib/confirm'
 import { appCosts, FAVORITE, formatTokens, message } from './lib/library'
 import { filterLibrary, type SortOrder, type StatusFilter } from './lib/skill-filters'
 import type { BatchResult, SkillInfo } from './lib/types'
@@ -126,12 +127,7 @@ export default function App() {
   }, [hubSetupStatus.shouldPrompt])
 
   const confirmAction = useCallback(
-    (message: string) => {
-      if (!settings.confirmDestructiveActions) {
-        return true
-      }
-      return window.confirm(message)
-    },
+    async (message: string) => !settings.confirmDestructiveActions || confirm(message),
     [settings.confirmDestructiveActions]
   )
 
@@ -249,7 +245,7 @@ export default function App() {
     if (busyAction) return
 
     if (
-      !confirmAction(
+      !await confirmAction(
         'Recreate broken links where the app can determine the correct target?'
       )
     ) {
@@ -272,7 +268,7 @@ export default function App() {
     if (busyAction) return
 
     if (
-      !confirmAction(
+      !await confirmAction(
         'Import unmanaged skills from every supported app into the shared hub?'
       )
     ) {
@@ -356,7 +352,7 @@ export default function App() {
   const handleRemove = useCallback(
     async (skill: string) => {
       if (
-        !confirmAction(
+        !await confirmAction(
           `Remove '${skill}' and its active app links? You can restore it from Trash.`
         )
       ) {
@@ -386,7 +382,7 @@ export default function App() {
   }, [changeLibrary])
 
   const handlePauseAll = useCallback(async () => {
-    if (!confirmAction('Pause every hub skill in every app, including hidden apps? You can switch back afterward.')) return
+    if (!await confirmAction('Pause every hub skill in every app, including hidden apps? You can switch back afterward.')) return
     try { reportPlan(await changeLibrary('pauseEverything'), 'Everything', () => { void handleSwitchBack() }) } catch (error) { toast.error(message(error)) }
   }, [changeLibrary, confirmAction, handleSwitchBack])
 
@@ -483,7 +479,7 @@ export default function App() {
         } else {
           const managedCount = appStatus?.[app]?.active ?? 0
           if (
-            !confirmAction(
+            !await confirmAction(
               `Pause ${managedCount} managed link${managedCount === 1 ? '' : 's'} in ${appLabels[app] || app}? You can resume any time.`
             )
           ) {
@@ -512,7 +508,7 @@ export default function App() {
   )
 
   const handleUnlink = useCallback(async (skill: string, app: string) => {
-    if (!confirmAction(`Disconnect '${skill}' from ${appLabels[app] || app}? The hub source will be kept.`)) return
+    if (!await confirmAction(`Disconnect '${skill}' from ${appLabels[app] || app}? The hub source will be kept.`)) return
     try { await unlinkSkill(skill, app); toast.success('App disconnected') }
     catch (error) { toast.error(error instanceof Error ? error.message : 'Unable to disconnect app') }
   }, [confirmAction, unlinkSkill, appLabels])
