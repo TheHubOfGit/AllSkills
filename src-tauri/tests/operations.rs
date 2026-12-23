@@ -12,11 +12,12 @@ fn healthy(f: &Fixture) -> bool { scan::check_links(f, false).unwrap().remaining
 fn shared_sources_and_destinations_are_invalid() {
     let check = |skills: serde_json::Value| manifest::parse(&serde_json::to_vec(&serde_json::json!({ "version": 1, "skills": skills })).unwrap());
     let entry = |path: &str, links: serde_json::Value| serde_json::json!({ "type": "directory", "path": path, "links": links });
-    let taken = serde_json::json!({ "gemini": "/shared" });
+    let shared = if cfg!(windows) { "C:\\shared" } else { "/shared" };
+    let taken = serde_json::json!({ "gemini": shared });
     fails(check(serde_json::json!({ "a": entry("same/", serde_json::json!({})), "b": entry("same", serde_json::json!({})) })), "same source");
     fails(check(serde_json::json!({ "a": entry("a/", taken.clone()), "b": entry("b/", taken.clone()) })), "Multiple active connections");
     let mut own = entry("a/", taken);
-    own["sourceLinks"] = serde_json::json!(["/shared"]);
+    own["sourceLinks"] = serde_json::json!([shared]);
     fails(check(serde_json::json!({ "a": own })), "Multiple active connections");
 }
 
@@ -138,6 +139,19 @@ fn listing_reports_a_missing_source_without_dropping_it() {
     let library = scan::library(&f).unwrap();
     assert!(library.skills.len() == 1 && library.skills[0].source_missing);
     assert_eq!(read(f.manifest_file()), before);
+}
+
+#[test]
+fn links_to_a_missing_source_are_still_ours_to_remove() {
+    let f = Fixture::new();
+    for name in ["paused", "removed"] {
+        f.add(name, |_| {});
+        f.link(name, "claude");
+        fs::remove_dir_all(f.hub.join(name)).unwrap();
+    }
+    ops::pause_skill(&f, "paused", "claude").unwrap();
+    ops::remove_skill(&f, "removed").unwrap();
+    assert!(f.unlinked("claude", "paused") && f.unlinked("claude", "removed"));
 }
 
 #[test]

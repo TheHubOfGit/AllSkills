@@ -2,15 +2,29 @@
 
 A local desktop application for sharing a central skill library across AI apps. Skill sources live in a hub (by default `~/.allskills`); app skill directories contain links to those sources.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/library-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/library-light.png"><img src="docs/screenshots/library-dark.png" alt="The skill library, with a row for each skill and a column for each app showing whether its link is healthy, paused or broken" /></picture>
+
+| Board view | Skill details | Switching profiles |
+| --- | --- | --- |
+| <img src="docs/screenshots/board.png" alt="Skills as cards in a column for each app" /> | <img src="docs/screenshots/details.png" alt="A skill's tags, context cost, source folder and app connections" /> | <img src="docs/screenshots/profile.png" alt="The skills a profile will turn on and pause, shown before switching" /> |
+
 From version 1.3.0, AllSkills is written in Rust with [Tauri](https://tauri.app) and shows its interface in the system's own web view. It uses the same hub, manifest and settings file as the earlier Electron versions, so you can move in either direction.
 
 ## Download
 
-Get the latest version from [Releases](https://github.com/TheHubOfGit/AllSkills/releases/latest). The macOS build runs on Apple silicon and Intel Macs with macOS 12 or later.
+| System | Download |
+| --- | --- |
+| macOS 12 or later, Apple silicon and Intel | [Latest release](https://github.com/TheHubOfGit/AllSkills/releases/latest) (`.dmg`) |
+| Windows 10 and 11, 64-bit (beta) | [Newest beta](https://github.com/TheHubOfGit/AllSkills/releases) (`-setup.exe`) |
+| Linux, 64-bit (beta) | [Newest beta](https://github.com/TheHubOfGit/AllSkills/releases) (`.deb` for Ubuntu 22.04 and Debian 12 or later, `.AppImage` for others) |
 
-AllSkills is not notarized by Apple, so macOS blocks it the first time. Drag it to **Applications**, try to open it once, then choose **Open Anyway** in **System Settings → Privacy & Security**.
+**macOS:** AllSkills is not notarized by Apple, so macOS blocks it the first time. Drag it to **Applications**, try to open it once, then choose **Open Anyway** in **System Settings → Privacy & Security**.
 
-The last Electron version is [1.2.2](https://github.com/TheHubOfGit/AllSkills/releases/tag/v1.2.2), for Apple silicon only. Both versions install as AllSkills, so quit one before replacing it with the other.
+**Windows:** the installer isn't signed, so SmartScreen may warn you. Choose **More info**, then **Run anyway**. Linking a skill that is a single file, rather than a folder, needs Windows' Developer Mode or an administrator account.
+
+**Linux:** make the AppImage executable before opening it. On GNOME, the tray icon needs the AppIndicator extension.
+
+The Windows and Linux betas are tested automatically on build machines, but have had little everyday use. The last Electron version is [1.2.2](https://github.com/TheHubOfGit/AllSkills/releases/tag/v1.2.2), for Apple silicon only. Both versions install as AllSkills, so quit one before replacing it with the other.
 
 ## Development
 
@@ -25,9 +39,11 @@ npm run check          # TypeScript, interface and Electron regression tests, pr
 npm run dev:web        # Browser preview of the interface with sample data
 ```
 
-The interface is in `src/renderer`, the library in `src-tauri/src/core`, and the window, menu bar item and dialogs beside it in `src-tauri/src`. File operations are read-only in the browser preview, and its preferences use browser storage. Only the macOS build has been run; the Windows code compiles but is untested, and Linux has not been built yet.
+The interface is in `src/renderer`, the library in `src-tauri/src/core`, and the window, menu bar item and dialogs beside it in `src-tauri/src`. File operations are read-only in the browser preview, and its preferences use browser storage.
 
 The universal build needs both Rust targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. macOS builds are ad-hoc signed.
+
+GitHub Actions tests, packages and starts the app on Windows, Linux and macOS for every pull request and change to `main`. To release, set the same version in `package.json` and `src-tauri/Cargo.toml`, then push a matching tag such as `v1.4.0`. That drafts a release with every installer for you to review and publish. A version with a suffix, such as `v1.4.0-beta.1`, is marked as a pre-release.
 
 ### Electron version
 
@@ -56,7 +72,7 @@ Select a skill to read its rendered instructions, browse its files or edit `SKIL
 
 A profile is a set of skills for the apps you choose. Switching to it turns those skills on and pauses every other hub skill in those apps; other apps and skills outside the hub are left alone. You see the changes before they are made, and can switch back. Skills tagged **Always on** are never paused by a profile. New skills do not join profiles automatically. A profile shows as modified when you change its links by hand; update it to match, or reapply it.
 
-The menu bar item switches profiles, switches back and pauses everything, including when the window is closed. On macOS, closing the window also removes AllSkills from the Dock until you open it again; quit from the menu bar item or with Command+Q. If you hide the menu bar item, the Dock icon stays. Change these, or start AllSkills at login, in **Settings**.
+The menu bar item switches profiles, switches back and pauses everything. On Windows and Linux it is in the system tray, and closing the window quits AllSkills. On macOS it keeps working with the window closed, and closing the window also removes AllSkills from the Dock until you open it again; quit from the menu bar item or with Command+Q. If you hide the menu bar item, the Dock icon stays. Change these, or start AllSkills at login, in **Settings**.
 
 ### Duplicates
 
